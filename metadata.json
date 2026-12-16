@@ -1,0 +1,6 @@
+{
+  "name": "BUTIKOS",
+  "description": "Türkiye'deki Instagram butiklerine yönelik satış, ürün, stok, maliyet, iade ve müşteri yönetim platformu.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
