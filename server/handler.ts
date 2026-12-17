@@ -7,12 +7,14 @@ import {
   claimFirstRunAdminPassword,
   clearLoginFailures,
   createSessionToken,
+  generateTenantWebhookToken,
   getAuthConfigurationState,
   parseCookieHeader,
   recordLoginFailure,
   revokeSessionToken,
   verifyAdminCredentials,
   verifySessionToken,
+  verifyTenantWebhookToken,
 } from './auth.ts';
 import {
   addTenantCustomer,
@@ -22,20 +24,28 @@ import {
   createTenantOrder,
   createTenantReturn,
   deleteTenantProduct,
+  freezeCustomerMember,
   getCustomerMemberById,
   getPlatformAdminData,
   getTenantStore,
+  markTenantThreadRead,
+  recordTenantMessage,
   registerCustomerMember,
+  replyTenantMessage,
   terminateCustomerMember,
+  unfreezeCustomerMember,
   updateTenantCustomer,
   updateTenantOrderPaymentStatus,
   updateTenantOrderStatus,
   updateTenantProduct,
   updateTenantProductCosts,
   updateTenantReturnStatus,
+  updateTenantThreadStatus,
 } from './store.ts';
 import type {
+  ConversationStatus,
   Customer,
+  MessageChannel,
   Order,
   OrderStatus,
   PaymentStatus,
@@ -110,6 +120,13 @@ function normalizePathname(rawPathname: string): string {
   return clean.replace(/\/+$/, '') || '/';
 }
 
+function extractQueryParam(rawPathname: string, key: string): string | undefined {
+  const qIndex = rawPathname.indexOf('?');
+  if (qIndex === -1) return undefined;
+  const params = new URLSearchParams(rawPathname.slice(qIndex + 1));
+  return params.get(key) ?? undefined;
+}
+
 export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
   const method = req.method.toUpperCase();
   const pathname = normalizePathname(req.pathname);
@@ -117,9 +134,11 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
   const sessionToken = cookies[SESSION_COOKIE_NAME];
   const session = verifySessionToken(sessionToken);
 
-  const csrf = verifyMutationSecurity(req);
-  if (!csrf.ok) {
-    return { status: 403, body: { error: csrf.error } };
+  if (!pathname.startsWith('/api/webhooks/')) {
+    const csrf = verifyMutationSecurity(req);
+    if (!csrf.ok) {
+      return { status: 403, body: { error: csrf.error } };
+    }
   }
 
   // ------------------ AUTH ROUTES ------------------
@@ -154,7 +173,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       ? getCustomerMemberById(session.memberId)
       : null;
 
-    if (!member) {
+    if (!member || member.accountStatus === 'frozen') {
       return {
         status: 200,
         headers: {
@@ -397,6 +416,13 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
         body: { error: 'Üyeliğiniz sonlandırılmıştır.' },
       };
     }
+    if (activeMember.accountStatus === 'frozen') {
+      return {
+        status: 403,
+        headers: { 'Set-Cookie': buildClearSessionCookieHeader(req.isHttps) },
+        body: { error: 'Hesabınız geçici olarak dondurulmuştur.' },
+      };
+    }
 
     const tenantId = activeMember.id;
 
@@ -555,7 +581,228 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       return { status: 200, body: updateTenantCustomer(tenantId, body) };
     }
 
+    if (pathname === '/api/workspace/messages/webhook-info' && method === 'GET') {
+      return {
+        status: 200,
+        body: {
+          tenantId,
+          webhookToken: generateTenantWebhookToken(tenantId),
+          webhookPath: `/api/webhooks/messages/${encodeURIComponent(tenantId)}`,
+        },
+      };
+    }
+
+    if (pathname === '/api/workspace/messages' && method === 'POST') {
+      const body = (req.body ?? {}) as {
+        channel?: string;
+        senderName?: string;
+        senderContact?: string;
+        text?: string;
+        direction?: string;
+      };
+      const channel: MessageChannel | null =
+        body.channel === 'WhatsApp' || body.channel === 'Instagram'
+          ? body.channel
+          : null;
+      if (
+        !channel ||
+        !body.senderName?.trim() ||
+        !body.senderContact?.trim() ||
+        !body.text?.trim()
+      ) {
+        return {
+          status: 400,
+          body: { error: 'Kanal, gönderen adı, iletişim ve mesaj metni zorunludur.' },
+        };
+      }
+      const direction = body.direction === 'outgoing' ? 'outgoing' : 'incoming';
+      return {
+        status: 201,
+        body: recordTenantMessage(tenantId, {
+          channel,
+          senderName: body.senderName,
+          senderContact: body.senderContact,
+          text: body.text,
+          direction,
+        }),
+      };
+    }
+
+    const msgReplyMatch = pathname.match(
+      /^\/api\/workspace\/messages\/([^/]+)\/reply$/
+    );
+    if (msgReplyMatch && method === 'POST') {
+      const threadId = decodeURIComponent(msgReplyMatch[1]);
+      const body = (req.body ?? {}) as { text?: string };
+      if (!body.text?.trim()) {
+        return { status: 400, body: { error: 'Yanıt metni boş olamaz.' } };
+      }
+      return { status: 200, body: replyTenantMessage(tenantId, threadId, body.text) };
+    }
+
+    const msgReadMatch = pathname.match(
+      /^\/api\/workspace\/messages\/([^/]+)\/read$/
+    );
+    if (msgReadMatch && method === 'PATCH') {
+      const threadId = decodeURIComponent(msgReadMatch[1]);
+      return { status: 200, body: markTenantThreadRead(tenantId, threadId) };
+    }
+
+    const msgStatusMatch = pathname.match(
+      /^\/api\/workspace\/messages\/([^/]+)\/status$/
+    );
+    if (msgStatusMatch && method === 'PATCH') {
+      const threadId = decodeURIComponent(msgStatusMatch[1]);
+      const body = (req.body ?? {}) as {
+        status?: ConversationStatus;
+        linkedOrderNo?: string;
+      };
+      if (
+        body.status !== 'Açık' &&
+        body.status !== 'Siparişe Dönüştü' &&
+        body.status !== 'Arşivlendi'
+      ) {
+        return { status: 400, body: { error: 'Geçersiz konuşma durumu.' } };
+      }
+      return {
+        status: 200,
+        body: updateTenantThreadStatus(
+          tenantId,
+          threadId,
+          body.status,
+          body.linkedOrderNo
+        ),
+      };
+    }
+
     return { status: 404, body: { error: 'İşletme API uç noktası bulunamadı.' } };
+  }
+
+  // ------------------ EXTERNAL WHATSAPP & INSTAGRAM WEBHOOK ------------------
+  const webhookMatch = pathname.match(/^\/api\/webhooks\/messages\/([^/]+)$/);
+  if (webhookMatch) {
+    const targetMemberId = decodeURIComponent(webhookMatch[1]);
+    const targetMember = getCustomerMemberById(targetMemberId);
+    if (!targetMember) {
+      return { status: 404, body: { error: 'Hedef işletme bulunamadı.' } };
+    }
+    if (targetMember.accountStatus === 'frozen') {
+      return { status: 403, body: { error: 'İşletme hesabı dondurulmuş.' } };
+    }
+
+    if (method === 'GET') {
+      const mode = extractQueryParam(req.pathname, 'hub.mode');
+      const verifyToken =
+        extractQueryParam(req.pathname, 'hub.verify_token') ||
+        getHeader(req.headers, 'x-webhook-token');
+      const challenge = extractQueryParam(req.pathname, 'hub.challenge') || 'ok';
+      if (
+        mode === 'subscribe' &&
+        verifyTenantWebhookToken(targetMemberId, verifyToken)
+      ) {
+        return { status: 200, body: challenge };
+      }
+      return { status: 403, body: { error: 'Webhook doğrulama başarısız.' } };
+    }
+
+    if (method === 'POST') {
+      const token =
+        getHeader(req.headers, 'x-webhook-token') ||
+        extractQueryParam(req.pathname, 'token');
+      if (!verifyTenantWebhookToken(targetMemberId, token)) {
+        return { status: 401, body: { error: 'Geçersiz webhook anahtarı.' } };
+      }
+
+      const payload = (req.body ?? {}) as Record<string, unknown>;
+      const entriesToRecord: Array<{
+        channel: MessageChannel;
+        senderName: string;
+        senderContact: string;
+        text: string;
+      }> = [];
+
+      // 1) Direct JSON format: { channel: 'WhatsApp' | 'Instagram', senderName, senderContact, text }
+      if (
+        (payload.channel === 'WhatsApp' || payload.channel === 'Instagram') &&
+        typeof payload.text === 'string' &&
+        payload.text.trim()
+      ) {
+        entriesToRecord.push({
+          channel: payload.channel,
+          senderName:
+            typeof payload.senderName === 'string' && payload.senderName.trim()
+              ? payload.senderName
+              : 'Müşteri',
+          senderContact:
+            typeof payload.senderContact === 'string' && payload.senderContact.trim()
+              ? payload.senderContact
+              : 'Bilinmiyor',
+          text: payload.text,
+        });
+      } else if (Array.isArray(payload.entry)) {
+        // 2) Meta WhatsApp Cloud API / Instagram Messaging Graph Webhook payload
+        const objectType = String(payload.object ?? '');
+        for (const entry of payload.entry as Array<Record<string, unknown>>) {
+          // Instagram DM messaging[] format
+          if (Array.isArray(entry.messaging)) {
+            for (const item of entry.messaging as Array<Record<string, unknown>>) {
+              const sender = item.sender as { id?: string } | undefined;
+              const message = item.message as { text?: string } | undefined;
+              if (message?.text) {
+                entriesToRecord.push({
+                  channel: 'Instagram',
+                  senderName: sender?.id ? `IG Kullanıcı (${sender.id.slice(-4)})` : 'Instagram Müşterisi',
+                  senderContact: sender?.id ? `@ig_${sender.id}` : '@instagram_dm',
+                  text: message.text,
+                });
+              }
+            }
+          }
+          // WhatsApp Cloud API changes[] format
+          if (Array.isArray(entry.changes)) {
+            for (const ch of entry.changes as Array<Record<string, unknown>>) {
+              const value = (ch.value ?? {}) as Record<string, unknown>;
+              const contacts = Array.isArray(value.contacts)
+                ? (value.contacts as Array<Record<string, unknown>>)
+                : [];
+              const firstProfile = contacts[0]?.profile as { name?: string } | undefined;
+              if (Array.isArray(value.messages)) {
+                for (const m of value.messages as Array<Record<string, unknown>>) {
+                  const textObj = m.text as { body?: string } | undefined;
+                  const from = typeof m.from === 'string' ? m.from : '';
+                  const bodyText = textObj?.body;
+                  if (bodyText) {
+                    entriesToRecord.push({
+                      channel:
+                        objectType === 'instagram' ? 'Instagram' : 'WhatsApp',
+                      senderName: firstProfile?.name || from || 'WhatsApp Müşterisi',
+                      senderContact: from || 'WhatsApp',
+                      text: bodyText,
+                    });
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      if (entriesToRecord.length === 0) {
+        return {
+          status: 400,
+          body: { error: 'Geçerli mesaj içeriği bulunamadı.' },
+        };
+      }
+
+      for (const item of entriesToRecord) {
+        recordTenantMessage(targetMemberId, {
+          ...item,
+          direction: 'incoming',
+        });
+      }
+
+      return { status: 200, body: { received: entriesToRecord.length } };
+    }
   }
 
   // ------------------ PLATFORM OWNER (SUPER ADMIN) ROUTES ------------------
@@ -575,6 +822,32 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
 
     if (pathname === '/api/admin/overview' && method === 'GET') {
       return { status: 200, body: getPlatformAdminData() };
+    }
+
+    const freezeMatch = pathname.match(
+      /^\/api\/admin\/members\/([^/]+)\/freeze$/
+    );
+    if (freezeMatch && method === 'POST') {
+      const memberId = decodeURIComponent(freezeMatch[1]);
+      const body = (req.body ?? {}) as { reason?: string };
+      const reason = typeof body.reason === 'string' ? body.reason : undefined;
+      const res = freezeCustomerMember(memberId, reason);
+      if (!res.ok) {
+        return { status: res.status, body: { error: res.error } };
+      }
+      return { status: 200, body: res.data };
+    }
+
+    const unfreezeMatch = pathname.match(
+      /^\/api\/admin\/members\/([^/]+)\/unfreeze$/
+    );
+    if (unfreezeMatch && method === 'POST') {
+      const memberId = decodeURIComponent(unfreezeMatch[1]);
+      const res = unfreezeCustomerMember(memberId);
+      if (!res.ok) {
+        return { status: res.status, body: { error: res.error } };
+      }
+      return { status: 200, body: res.data };
     }
 
     const memberMatch = pathname.match(/^\/api\/admin\/members\/([^/]+)$/);

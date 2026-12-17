@@ -386,3 +386,23 @@ export function recordLoginFailure(clientKey: string): void {
 export function clearLoginFailures(clientKey: string): void {
   rateLimitMap.delete(clientKey);
 }
+
+export function generateTenantWebhookToken(memberId: string): string {
+  return crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(`webhook:${memberId}`)
+    .digest('hex')
+    .slice(0, 32);
+}
+
+export function verifyTenantWebhookToken(
+  memberId: string,
+  providedToken: string | undefined
+): boolean {
+  if (!providedToken || typeof providedToken !== 'string') return false;
+  const expected = generateTenantWebhookToken(memberId);
+  const a = Buffer.from(expected, 'utf8');
+  const b = Buffer.from(providedToken.trim(), 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}

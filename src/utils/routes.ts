@@ -55,6 +55,13 @@ export const ROUTES: Record<NavSection, RouteMeta & { section: NavSection }> = {
     description:
       'Instagram, WhatsApp ve web sitesinden gelen tüm butik siparişlerinizi ve kargo süreçlerinizi tek ekrandan takip edin.',
   },
+  messages: {
+    section: 'messages',
+    path: '/panel/mesajlar',
+    title: 'WhatsApp & Instagram Mesajları | Butik360',
+    description:
+      'WhatsApp ve Instagram DM üzerinden müşterilerden gelen mesajları tek gelen kutusunda görün, yanıtlayın ve anında siparişe dönüştürün.',
+  },
   profitability: {
     section: 'profitability',
     path: '/panel/maliyet-kar',
@@ -104,6 +111,9 @@ export function resolveRouteFromPath(pathname: string): AppViewMode {
     case '/panel/siparisler':
     case '/siparisler':
       return { kind: 'workspace', section: 'orders' };
+    case '/panel/mesajlar':
+    case '/mesajlar':
+      return { kind: 'workspace', section: 'messages' };
     case '/panel/maliyet-kar':
     case '/maliyet-kar':
     case '/kar-zarar':

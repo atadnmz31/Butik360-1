@@ -4,9 +4,11 @@ import {
   Building2,
   Check,
   LogOut,
+  Play,
   RefreshCw,
   Search,
   ShieldCheck,
+  Snowflake,
   UserCheck,
   UserX,
   X,
@@ -20,12 +22,19 @@ interface PlatformAdminViewProps {
 }
 
 type AdminTab = 'clients' | 'cancellations';
+type StatusFilter = 'all' | 'active' | 'frozen';
 
 const CANCELLATION_REASON_PRESETS = [
   'Abonelik süresi doldu / yenilenmedi',
   'Müşteri talebi ile üyelik iptali',
   'Mükerrer / test hesap temizliği',
   'Kullanım koşullarına aykırı işlem',
+];
+
+const FREEZE_REASON_PRESETS = [
+  'Ödeme bekleniyor / geçici askıya alma',
+  'İşletme talebi ile geçici hesap dondurma',
+  'Hesap doğrulama / güvenlik incelemesi',
 ];
 
 export function PlatformAdminView({ onLogoutSuccess }: PlatformAdminViewProps) {
@@ -39,8 +48,14 @@ export function PlatformAdminView({ onLogoutSuccess }: PlatformAdminViewProps) {
   const [error, setError] = useState('');
 
   const [activeTab, setActiveTab] = useState<AdminTab>('clients');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState('');
+
+  // Freeze modal state
+  const [memberToFreeze, setMemberToFreeze] = useState<AdminMemberWithUsage | null>(null);
+  const [freezeReason, setFreezeReason] = useState('');
+  const [freezing, setFreezing] = useState(false);
 
   // Termination modal state
   const [memberToCancel, setMemberToCancel] = useState<AdminMemberWithUsage | null>(null);
@@ -99,9 +114,14 @@ export function PlatformAdminView({ onLogoutSuccess }: PlatformAdminViewProps) {
 
   const filteredMembers = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return sortedMembers;
-    return sortedMembers.filter(
-      (m) =>
+    return sortedMembers.filter((m) => {
+      const isFrozen = m.accountStatus === 'frozen';
+      if (activeTab === 'clients') {
+        if (statusFilter === 'active' && isFrozen) return false;
+        if (statusFilter === 'frozen' && !isFrozen) return false;
+      }
+      if (!q) return true;
+      return (
         (m.businessName?.toLowerCase().includes(q) ?? false) ||
         m.fullName.toLowerCase().includes(q) ||
         m.username.toLowerCase().includes(q) ||
@@ -109,8 +129,9 @@ export function PlatformAdminView({ onLogoutSuccess }: PlatformAdminViewProps) {
         (m.city?.toLowerCase().includes(q) ?? false) ||
         (m.instagramHandle?.toLowerCase().includes(q) ?? false) ||
         m.id.toLowerCase().includes(q)
-    );
-  }, [sortedMembers, search]);
+      );
+    });
+  }, [sortedMembers, search, activeTab, statusFilter]);
 
   const filteredCancelled = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -132,19 +153,122 @@ export function PlatformAdminView({ onLogoutSuccess }: PlatformAdminViewProps) {
     sortedMembers.find((m) => m.id === selectedId) ?? filteredMembers[0] ?? null;
 
   const platformStats = useMemo(() => {
-    let totalProducts = 0;
+    let activeBusinesses = 0;
+    let frozenBusinesses = 0;
     let totalOrders = 0;
     for (const m of data.members) {
-      totalProducts += m.usage.productCount;
+      if (m.accountStatus === 'frozen') frozenBusinesses += 1;
+      else activeBusinesses += 1;
       totalOrders += m.usage.orderCount;
     }
     return {
-      activeBusinesses: data.members.length,
+      activeBusinesses,
+      frozenBusinesses,
       cancelledCount: data.cancelledMembers.length,
-      totalProducts,
       totalOrders,
     };
   }, [data]);
+
+  const openFreezeDialog = (member: AdminMemberWithUsage) => {
+    setMemberToFreeze(member);
+    setFreezeReason('');
+  };
+
+  const handleConfirmFreeze = async () => {
+    if (!memberToFreeze || freezing) return;
+    setFreezing(true);
+    setError('');
+
+    try {
+      const res = await fetch(
+        `/api/admin/members/${encodeURIComponent(memberToFreeze.id)}/freeze`,
+        {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'Butik360',
+          },
+          body: JSON.stringify({ reason: freezeReason.trim() || undefined }),
+        }
+      );
+      if (res.status === 401 || res.status === 403) {
+        await refreshStatus();
+        return;
+      }
+      if (!res.ok) {
+        const errJson = (await res.json()) as { error?: string };
+        setError(errJson.error || 'Hesap dondurulamadı.');
+        return;
+      }
+
+      const next = (await res.json()) as PlatformAdminData;
+      const label = memberToFreeze.businessName || memberToFreeze.fullName;
+      const uname = memberToFreeze.username;
+
+      setData({
+        members: Array.isArray(next.members) ? next.members : [],
+        cancelledMembers: Array.isArray(next.cancelledMembers)
+          ? next.cancelledMembers
+          : [],
+      });
+      setMemberToFreeze(null);
+      setFreezeReason('');
+      setCancelFeedback(
+        `${label} (@${uname}) hesabı geçici olarak donduruldu. Verileri korundu ancak panel erişimi durduruldu.`
+      );
+      setTimeout(() => setCancelFeedback(null), 5000);
+    } catch {
+      setError('Sunucu bağlantısı kurulamadı.');
+    } finally {
+      setFreezing(false);
+    }
+  };
+
+  const handleUnfreezeMember = async (member: AdminMemberWithUsage) => {
+    if (freezing) return;
+    setFreezing(true);
+    setError('');
+
+    try {
+      const res = await fetch(
+        `/api/admin/members/${encodeURIComponent(member.id)}/unfreeze`,
+        {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'Butik360',
+          },
+        }
+      );
+      if (res.status === 401 || res.status === 403) {
+        await refreshStatus();
+        return;
+      }
+      if (!res.ok) {
+        const errJson = (await res.json()) as { error?: string };
+        setError(errJson.error || 'Hesap aktifleştirilemedi.');
+        return;
+      }
+
+      const next = (await res.json()) as PlatformAdminData;
+      setData({
+        members: Array.isArray(next.members) ? next.members : [],
+        cancelledMembers: Array.isArray(next.cancelledMembers)
+          ? next.cancelledMembers
+          : [],
+      });
+      setCancelFeedback(
+        `${member.businessName || member.fullName} (@${member.username}) hesabı tekrar aktifleştirildi.`
+      );
+      setTimeout(() => setCancelFeedback(null), 5000);
+    } catch {
+      setError('Sunucu bağlantısı kurulamadı.');
+    } finally {
+      setFreezing(false);
+    }
+  };
 
   const openTerminateDialog = (member: AdminMemberWithUsage) => {
     setMemberToCancel(member);
@@ -303,15 +427,15 @@ export function PlatformAdminView({ onLogoutSuccess }: PlatformAdminViewProps) {
             </div>
           </div>
           <div className="p-4 sm:p-5">
-            <div className="text-xs text-slate-500">İptal Edilen Üyelikler</div>
-            <div className="mt-1 font-display text-2xl font-bold font-mono tabular-nums text-red-700">
-              {formatNumber(platformStats.cancelledCount)}
+            <div className="text-xs text-slate-500">Dondurulan Hesaplar</div>
+            <div className="mt-1 font-display text-2xl font-bold font-mono tabular-nums text-sky-700">
+              {formatNumber(platformStats.frozenBusinesses)}
             </div>
           </div>
           <div className="p-4 sm:p-5">
-            <div className="text-xs text-slate-500">İşletmelerdeki Toplam Ürün</div>
-            <div className="mt-1 font-display text-2xl font-bold font-mono tabular-nums text-slate-900">
-              {formatNumber(platformStats.totalProducts)}
+            <div className="text-xs text-slate-500">İptal Edilen Üyelikler</div>
+            <div className="mt-1 font-display text-2xl font-bold font-mono tabular-nums text-red-700">
+              {formatNumber(platformStats.cancelledCount)}
             </div>
           </div>
           <div className="p-4 sm:p-5">
@@ -324,31 +448,58 @@ export function PlatformAdminView({ onLogoutSuccess }: PlatformAdminViewProps) {
 
         {/* Tabs & Search */}
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-          <div className="inline-flex flex-wrap bg-white border border-slate-200 rounded-lg p-1 gap-1 self-start">
-            <button
-              type="button"
-              onClick={() => setActiveTab('clients')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors ${
-                activeTab === 'clients'
-                  ? 'bg-slate-900 text-white'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Building2 className="w-4 h-4" />
-              <span>Üye İşletmeler ({data.members.length})</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('cancellations')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors ${
-                activeTab === 'cancellations'
-                  ? 'bg-red-700 text-white'
-                  : 'text-red-700 hover:bg-red-50'
-              }`}
-            >
-              <UserX className="w-4 h-4" />
-              <span>Üyelik İptali ({data.cancelledMembers.length})</span>
-            </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex flex-wrap bg-white border border-slate-200 rounded-lg p-1 gap-1 self-start">
+              <button
+                type="button"
+                onClick={() => setActiveTab('clients')}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors ${
+                  activeTab === 'clients'
+                    ? 'bg-slate-900 text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Building2 className="w-4 h-4" />
+                <span>Üye İşletmeler ({data.members.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('cancellations')}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors ${
+                  activeTab === 'cancellations'
+                    ? 'bg-red-700 text-white'
+                    : 'text-red-700 hover:bg-red-50'
+                }`}
+              >
+                <UserX className="w-4 h-4" />
+                <span>Üyelik İptali ({data.cancelledMembers.length})</span>
+              </button>
+            </div>
+
+            {activeTab === 'clients' && (
+              <div className="inline-flex bg-white border border-slate-200 rounded-lg p-1 gap-1">
+                {(
+                  [
+                    { id: 'all', label: 'Tümü' },
+                    { id: 'active', label: 'Aktif' },
+                    { id: 'frozen', label: 'Dondurulanlar' },
+                  ] as const
+                ).map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => setStatusFilter(st.id)}
+                    className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                      statusFilter === st.id
+                        ? 'bg-slate-100 text-slate-900'
+                        : 'text-slate-500 hover:text-slate-900'
+                    }`}
+                  >
+                    {st.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="relative w-full md:max-w-sm">
@@ -400,8 +551,16 @@ export function PlatformAdminView({ onLogoutSuccess }: PlatformAdminViewProps) {
                             }`}
                           >
                             <td className="py-3 px-4">
-                              <div className="font-semibold text-slate-900">
-                                {m.businessName || m.fullName}
+                              <div className="flex items-center gap-2">
+                                <span className="font-semibold text-slate-900">
+                                  {m.businessName || m.fullName}
+                                </span>
+                                {m.accountStatus === 'frozen' && (
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium bg-sky-50 text-sky-700 border border-sky-200 rounded">
+                                    <Snowflake className="w-3 h-3" />
+                                    Donduruldu
+                                  </span>
+                                )}
                               </div>
                               <div className="text-xs text-slate-500 mt-0.5">
                                 {m.businessName ? `${m.fullName} · ` : ''}
@@ -451,11 +610,33 @@ export function PlatformAdminView({ onLogoutSuccess }: PlatformAdminViewProps) {
                         </span>
                       </div>
                     </div>
-                    <div className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-md shrink-0">
-                      <UserCheck className="w-3.5 h-3.5" />
-                      <span>Aktif Üye</span>
-                    </div>
+                    {activeMember.accountStatus === 'frozen' ? (
+                      <div className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-700 bg-sky-50 border border-sky-200 px-2.5 py-1 rounded-md shrink-0">
+                        <Snowflake className="w-3.5 h-3.5" />
+                        <span>Hesap Donduruldu</span>
+                      </div>
+                    ) : (
+                      <div className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-md shrink-0">
+                        <UserCheck className="w-3.5 h-3.5" />
+                        <span>Aktif Üye</span>
+                      </div>
+                    )}
                   </div>
+
+                  {activeMember.accountStatus === 'frozen' && (
+                    <div className="bg-sky-50 border border-sky-200 rounded-lg p-3 text-xs text-sky-900 space-y-1">
+                      <div className="font-semibold flex items-center gap-1.5">
+                        <Snowflake className="w-3.5 h-3.5" />
+                        <span>Bu işletme hesabı geçici olarak dondurulmuştur</span>
+                      </div>
+                      {activeMember.frozenAt && (
+                        <div>Dondurma Tarihi: {formatDateTime(activeMember.frozenAt)}</div>
+                      )}
+                      {activeMember.frozenReason && (
+                        <div>Gerekçe: {activeMember.frozenReason}</div>
+                      )}
+                    </div>
+                  )}
 
                   {/* Full Membership Details */}
                   <div className="space-y-2.5">
@@ -553,19 +734,42 @@ export function PlatformAdminView({ onLogoutSuccess }: PlatformAdminViewProps) {
                     </div>
                   </div>
 
-                  {/* Terminate Membership Action */}
-                  <div className="border-t border-slate-200 pt-4 flex items-center justify-between gap-3">
+                  {/* Freeze & Terminate Actions */}
+                  <div className="border-t border-slate-200 pt-4 space-y-3">
                     <div className="text-xs text-slate-500">
-                      İşletmenin Butik360 erişimini sonlandırmak için iptal işlemini başlatın.
+                      Hesabı dondurarak verileri koruyup girişi geçici durdurabilir veya üyeliği tamamen sonlandırabilirsiniz.
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => openTerminateDialog(activeMember)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
-                    >
-                      <UserX className="w-3.5 h-3.5" />
-                      <span>Üyeliğe Son Ver</span>
-                    </button>
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      {activeMember.accountStatus === 'frozen' ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleUnfreezeMember(activeMember)}
+                          disabled={freezing}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors whitespace-nowrap"
+                        >
+                          <Play className="w-3.5 h-3.5" />
+                          <span>Dondurmayı Kaldır</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => openFreezeDialog(activeMember)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg transition-colors whitespace-nowrap"
+                        >
+                          <Snowflake className="w-3.5 h-3.5" />
+                          <span>Hesabı Dondur</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => openTerminateDialog(activeMember)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg transition-colors whitespace-nowrap"
+                      >
+                        <UserX className="w-3.5 h-3.5" />
+                        <span>Üyeliğe Son Ver</span>
+                      </button>
+                    </div>
                   </div>
                 </>
               ) : (
@@ -731,6 +935,92 @@ export function PlatformAdminView({ onLogoutSuccess }: PlatformAdminViewProps) {
           </div>
         )}
       </main>
+
+      {/* Freeze Account Confirmation Modal */}
+      {memberToFreeze && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl shadow-xl max-w-md w-full p-5 sm:p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-lg bg-sky-50 border border-sky-200 flex items-center justify-center text-sky-700 shrink-0">
+                  <Snowflake className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-display text-base font-bold text-slate-900">
+                    İşletme Hesabını Dondur
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {memberToFreeze.businessName || memberToFreeze.fullName} (@
+                    {memberToFreeze.username})
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMemberToFreeze(null)}
+                disabled={freezing}
+                className="text-slate-400 hover:text-slate-600 p-1"
+                aria-label="Kapat"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="bg-sky-50 border border-sky-200 rounded-lg p-3 text-xs text-sky-900 leading-relaxed">
+              Hesap dondurulduğunda işletmenin tüm ürün, sipariş, mesaj ve müşteri verileri silinmeden korunur; ancak hesabı tekrar aktifleştirinceye kadar panele girişi durdurulur.
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-xs font-medium text-slate-700">
+                Dondurma Gerekçesi (İsteğe bağlı)
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {FREEZE_REASON_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setFreezeReason(preset)}
+                    className={`px-2 py-1 text-[11px] rounded border transition-colors ${
+                      freezeReason === preset
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="text"
+                value={freezeReason}
+                onChange={(e) => setFreezeReason(e.target.value)}
+                maxLength={300}
+                placeholder="Dondurma nedeni yazın..."
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-sky-500/20"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setMemberToFreeze(null)}
+                disabled={freezing}
+                className="px-4 py-2 text-xs sm:text-sm font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg"
+              >
+                Vazgeç
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmFreeze()}
+                disabled={freezing}
+                className="px-4 py-2 text-xs sm:text-sm font-medium text-white bg-sky-700 hover:bg-sky-800 disabled:opacity-50 rounded-lg"
+              >
+                {freezing ? 'Donduruluyor...' : 'Hesabı Dondur'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Termination Confirmation Modal */}
       {memberToCancel && (

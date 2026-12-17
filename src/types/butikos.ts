@@ -2,6 +2,7 @@ export type NavSection =
   | 'dashboard'
   | 'products'
   | 'orders'
+  | 'messages'
   | 'profitability'
   | 'returns'
   | 'customers';
@@ -20,6 +21,31 @@ export type ReturnStatus =
   | 'Onaylandı'
   | 'Tamamlandı'
   | 'Reddedildi';
+
+export type MessageChannel = 'WhatsApp' | 'Instagram';
+export type MessageDirection = 'incoming' | 'outgoing';
+export type ConversationStatus = 'Açık' | 'Siparişe Dönüştü' | 'Arşivlendi';
+
+export interface InboxMessageItem {
+  id: string;
+  direction: MessageDirection;
+  text: string;
+  createdAt: string;
+}
+
+export interface ConversationThread {
+  id: string;
+  channel: MessageChannel;
+  senderName: string;
+  senderContact: string;
+  unreadCount: number;
+  status: ConversationStatus;
+  linkedOrderNo?: string;
+  lastMessageAt: string;
+  messages: InboxMessageItem[];
+}
+
+export type AccountStatus = 'active' | 'frozen';
 
 export interface ProductVariant {
   id: string;
@@ -119,6 +145,9 @@ export interface MemberAccount {
   city?: string;
   instagramHandle?: string;
   passwordHash: string;
+  accountStatus?: AccountStatus;
+  frozenAt?: string;
+  frozenReason?: string;
   createdAt: string;
 }
 
@@ -130,6 +159,9 @@ export interface AdminMemberInfo {
   phone: string;
   city?: string;
   instagramHandle?: string;
+  accountStatus?: AccountStatus;
+  frozenAt?: string;
+  frozenReason?: string;
   createdAt: string;
 }
 
@@ -139,6 +171,7 @@ export interface AdminMemberWithUsage extends AdminMemberInfo {
     orderCount: number;
     customerCount: number;
     returnCount: number;
+    messageCount?: number;
   };
 }
 
@@ -165,6 +198,7 @@ export interface ButikosStoreData {
   orders: Order[];
   returns: ReturnRequest[];
   customers: Customer[];
+  messages: ConversationThread[];
 }
 
 export type UserRole = 'admin' | 'customer';

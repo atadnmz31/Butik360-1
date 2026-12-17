@@ -33,7 +33,7 @@ export default async function handler(req: Request): Promise<Response> {
 
   const result = await handleApiRequest({
     method,
-    pathname: url.pathname,
+    pathname: `${url.pathname}${url.search}`,
     headers,
     body,
     clientIp,

@@ -15,5 +15,6 @@ export function createEmptyStoreData(): ButikosStoreData {
     orders: [],
     returns: [],
     customers: [],
+    messages: [],
   };
 }

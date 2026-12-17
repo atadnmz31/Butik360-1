@@ -47,9 +47,13 @@ export default async function handler(
 
   const parsedUrl = new URL(req.url || '/api', 'http://localhost');
   const rewrittenPath = parsedUrl.searchParams.get('__butik360_path');
-  const pathname = rewrittenPath
+  const forwardParams = new URLSearchParams(parsedUrl.search);
+  forwardParams.delete('__butik360_path');
+  const qs = forwardParams.toString();
+  const basePath = rewrittenPath
     ? `/api/${rewrittenPath.replace(/^\/+/, '')}`
     : parsedUrl.pathname;
+  const pathname = qs ? `${basePath}?${qs}` : basePath;
 
   const forwardedProto = headers['x-forwarded-proto'];
   const isHttps =

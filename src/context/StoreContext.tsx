@@ -1,7 +1,10 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
   ButikosStoreData,
+  ConversationStatus,
   Customer,
+  MessageChannel,
+  MessageDirection,
   Order,
   OrderStatus,
   PaymentStatus,
@@ -17,7 +20,14 @@ const EMPTY_STORE: ButikosStoreData = {
   orders: [],
   returns: [],
   customers: [],
+  messages: [],
 };
+
+export interface WebhookConnectionInfo {
+  tenantId: string;
+  webhookToken: string;
+  webhookPath: string;
+}
 
 interface StoreContextValue extends ButikosStoreData {
   storeLoading: boolean;
@@ -48,9 +58,34 @@ interface StoreContextValue extends ButikosStoreData {
   updateReturnStatus: (returnId: string, status: ReturnStatus, restockOnApprove?: boolean) => void;
   addCustomer: (input: Omit<Customer, 'id' | 'createdAt'>) => void;
   updateCustomer: (customer: Customer) => void;
+  recordMessage: (input: {
+    channel: MessageChannel;
+    senderName: string;
+    senderContact: string;
+    text: string;
+    direction?: MessageDirection;
+  }) => Promise<boolean>;
+  replyToThread: (threadId: string, text: string) => Promise<boolean>;
+  markThreadRead: (threadId: string) => void;
+  updateThreadStatus: (
+    threadId: string,
+    status: ConversationStatus,
+    linkedOrderNo?: string
+  ) => void;
+  fetchWebhookInfo: () => Promise<WebhookConnectionInfo | null>;
 }
 
 const StoreContext = createContext<StoreContextValue | null>(null);
+
+function normalizeStorePayload(raw: Partial<ButikosStoreData>): ButikosStoreData {
+  return {
+    products: Array.isArray(raw.products) ? raw.products : [],
+    orders: Array.isArray(raw.orders) ? raw.orders : [],
+    returns: Array.isArray(raw.returns) ? raw.returns : [],
+    customers: Array.isArray(raw.customers) ? raw.customers : [],
+    messages: Array.isArray(raw.messages) ? raw.messages : [],
+  };
+}
 
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const { authenticated, role, refreshStatus } = useAuth();
@@ -83,8 +118,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setStoreError('İşletme verileri yüklenemedi.');
         return;
       }
-      const next = (await res.json()) as ButikosStoreData;
-      setData(next);
+      const next = (await res.json()) as Partial<ButikosStoreData>;
+      setData(normalizeStorePayload(next));
     } catch {
       setStoreError('Sunucu bağlantısı kurulamadı.');
     } finally {
@@ -121,12 +156,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           return false;
         }
         const json = (await res.json()) as
-          | ButikosStoreData
-          | { store: ButikosStoreData };
+          | Partial<ButikosStoreData>
+          | { store: Partial<ButikosStoreData> };
         if ('store' in json && json.store) {
-          setData(json.store);
+          setData(normalizeStorePayload(json.store));
         } else {
-          setData(json as ButikosStoreData);
+          setData(normalizeStorePayload(json as Partial<ButikosStoreData>));
         }
         return true;
       } catch {
@@ -224,6 +259,51 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     );
   };
 
+  const recordMessage: StoreContextValue['recordMessage'] = (input) => {
+    return mutateWorkspace('/api/workspace/messages', 'POST', input);
+  };
+
+  const replyToThread: StoreContextValue['replyToThread'] = (threadId, text) => {
+    return mutateWorkspace(
+      `/api/workspace/messages/${encodeURIComponent(threadId)}/reply`,
+      'POST',
+      { text }
+    );
+  };
+
+  const markThreadRead = (threadId: string) => {
+    void mutateWorkspace(
+      `/api/workspace/messages/${encodeURIComponent(threadId)}/read`,
+      'PATCH'
+    );
+  };
+
+  const updateThreadStatus = (
+    threadId: string,
+    status: ConversationStatus,
+    linkedOrderNo?: string
+  ) => {
+    void mutateWorkspace(
+      `/api/workspace/messages/${encodeURIComponent(threadId)}/status`,
+      'PATCH',
+      { status, linkedOrderNo }
+    );
+  };
+
+  const fetchWebhookInfo = useCallback(async () => {
+    try {
+      const res = await fetch('/api/workspace/messages/webhook-info', {
+        method: 'GET',
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      if (!res.ok) return null;
+      return (await res.json()) as WebhookConnectionInfo;
+    } catch {
+      return null;
+    }
+  }, []);
+
   return (
     <StoreContext.Provider
       value={{
@@ -243,6 +323,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         updateReturnStatus,
         addCustomer,
         updateCustomer,
+        recordMessage,
+        replyToThread,
+        markThreadRead,
+        updateThreadStatus,
+        fetchWebhookInfo,
       }}
     >
       {children}

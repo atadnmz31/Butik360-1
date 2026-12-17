@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { AdminLoginView } from './components/AdminLoginView';
 import { Layout } from './components/Layout';
-import { NewOrderModal } from './components/NewOrderModal';
+import { NewOrderModal, OrderPrefill } from './components/NewOrderModal';
 import { OrderDetailModal } from './components/OrderDetailModal';
 import { PageSkeleton } from './components/PageSkeleton';
 import { PlatformAdminView } from './components/PlatformAdminView';
@@ -36,6 +36,9 @@ const ReturnsView = lazy(() =>
 const CustomersView = lazy(() =>
   import('./components/CustomersView').then((m) => ({ default: m.CustomersView }))
 );
+const MessagesView = lazy(() =>
+  import('./components/MessagesView').then((m) => ({ default: m.MessagesView }))
+);
 
 function setMetaTag(
   selector: string,
@@ -62,13 +65,23 @@ function BoutiqueWorkspace({
   onLogoutSuccess: () => void;
 }) {
   const { username, businessName, fullName, logout } = useAuth();
-  const { products, orders, returns, storeLoading, storeError, reloadStore } = useStore();
+  const {
+    products,
+    orders,
+    returns,
+    messages,
+    storeLoading,
+    storeError,
+    reloadStore,
+  } = useStore();
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
 
   const [quickNewOrderModal, setQuickNewOrderModal] = useState(false);
+  const [orderPrefill, setOrderPrefill] = useState<OrderPrefill | null>(null);
   const [triggerCreateProduct, setTriggerCreateProduct] = useState(false);
   const [triggerCreateReturn, setTriggerCreateReturn] = useState(false);
   const [triggerCreateCustomer, setTriggerCreateCustomer] = useState(false);
+  const [triggerCreateMessage, setTriggerCreateMessage] = useState(false);
   const [returnSourceOrder, setReturnSourceOrder] = useState<Order | null>(null);
 
   const lowStockCount = useMemo(
@@ -86,6 +99,11 @@ function BoutiqueWorkspace({
     [orders]
   );
 
+  const unreadMessagesCount = useMemo(
+    () => messages.reduce((acc, t) => acc + t.unreadCount, 0),
+    [messages]
+  );
+
   const pendingReturnsCount = useMemo(
     () =>
       returns.filter(
@@ -97,21 +115,26 @@ function BoutiqueWorkspace({
   const primaryActionLabel =
     activeSection === 'products'
       ? 'Yeni Ürün'
-      : activeSection === 'returns'
-        ? 'İade Talebi'
-        : activeSection === 'customers'
-          ? 'Yeni Müşteri'
-          : 'Yeni Sipariş';
+      : activeSection === 'messages'
+        ? 'Yeni Mesaj'
+        : activeSection === 'returns'
+          ? 'İade Talebi'
+          : activeSection === 'customers'
+            ? 'Yeni Müşteri'
+            : 'Yeni Sipariş';
 
   const handlePrimaryAction = () => {
     if (activeSection === 'products') {
       setTriggerCreateProduct(true);
+    } else if (activeSection === 'messages') {
+      setTriggerCreateMessage(true);
     } else if (activeSection === 'returns') {
       setReturnSourceOrder(null);
       setTriggerCreateReturn(true);
     } else if (activeSection === 'customers') {
       setTriggerCreateCustomer(true);
     } else {
+      setOrderPrefill(null);
       setQuickNewOrderModal(true);
     }
   };
@@ -127,6 +150,7 @@ function BoutiqueWorkspace({
       onNavigate={onNavigateWorkspace}
       lowStockCount={lowStockCount}
       preparingOrdersCount={preparingOrdersCount}
+      unreadMessagesCount={unreadMessagesCount}
       pendingReturnsCount={pendingReturnsCount}
       primaryActionLabel={primaryActionLabel}
       onPrimaryAction={handlePrimaryAction}
@@ -167,6 +191,17 @@ function BoutiqueWorkspace({
             <OrdersView onSelectOrder={setSelectedOrder} />
           )}
 
+          {activeSection === 'messages' && (
+            <MessagesView
+              externalOpenCreate={triggerCreateMessage}
+              onConsumeExternalCreate={() => setTriggerCreateMessage(false)}
+              onCreateOrderFromMessage={(prefill) => {
+                setOrderPrefill(prefill);
+                setQuickNewOrderModal(true);
+              }}
+            />
+          )}
+
           {activeSection === 'profitability' && <ProfitabilityView />}
 
           {activeSection === 'returns' && (
@@ -191,7 +226,13 @@ function BoutiqueWorkspace({
       )}
 
       {quickNewOrderModal && (
-        <NewOrderModal onClose={() => setQuickNewOrderModal(false)} />
+        <NewOrderModal
+          prefill={orderPrefill}
+          onClose={() => {
+            setQuickNewOrderModal(false);
+            setOrderPrefill(null);
+          }}
+        />
       )}
 
       {selectedOrder && (

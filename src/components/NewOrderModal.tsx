@@ -10,30 +10,39 @@ import {
 import { getProductUnitExtraCosts } from '../utils/calculations';
 import { formatTRY } from '../utils/formatters';
 
+export interface OrderPrefill {
+  customerName?: string;
+  customerPhone?: string;
+  instagramHandle?: string;
+  channel?: SalesChannel;
+  notes?: string;
+}
+
 interface NewOrderModalProps {
   onClose: () => void;
+  prefill?: OrderPrefill | null;
 }
 
 const CHANNELS: SalesChannel[] = ['Instagram', 'WhatsApp', 'Web Sitesi', 'Manuel Satış'];
 const STATUSES: OrderStatus[] = ['Hazırlanıyor', 'Kargolandı', 'Teslim Edildi', 'İptal Edildi'];
 const PAYMENT_STATUSES: PaymentStatus[] = ['Ödendi', 'Kapıda Ödeme', 'Bekliyor'];
 
-export function NewOrderModal({ onClose }: NewOrderModalProps) {
+export function NewOrderModal({ onClose, prefill }: NewOrderModalProps) {
   const { products, customers, createOrder } = useStore();
 
   const [customerMode, setCustomerMode] = useState<'existing' | 'new'>('new');
   const [selectedCustomerId, setSelectedCustomerId] = useState(customers[0]?.id ?? '');
-  const [customerName, setCustomerName] = useState('');
-  const [customerPhone, setCustomerPhone] = useState('');
-  const [instagramHandle, setInstagramHandle] = useState('');
+  const [customerName, setCustomerName] = useState(prefill?.customerName ?? '');
+  const [customerPhone, setCustomerPhone] = useState(prefill?.customerPhone ?? '');
+  const [instagramHandle, setInstagramHandle] = useState(prefill?.instagramHandle ?? '');
   const [city, setCity] = useState('İstanbul');
 
-  const [channel, setChannel] = useState<SalesChannel>('Instagram');
+  const [channel, setChannel] = useState<SalesChannel>(prefill?.channel ?? 'Instagram');
   const [status, setStatus] = useState<OrderStatus>('Hazırlanıyor');
   const [paymentStatus, setPaymentStatus] = useState<PaymentStatus>('Ödendi');
   const [shippingFeeCharged, setShippingFeeCharged] = useState('0');
   const [discountAmount, setDiscountAmount] = useState('0');
-  const [notes, setNotes] = useState('');
+  const [notes, setNotes] = useState(prefill?.notes ?? '');
 
   // Line item builder
   const [pickProductId, setPickProductId] = useState(products[0]?.id ?? '');

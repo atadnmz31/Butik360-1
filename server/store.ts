@@ -11,8 +11,13 @@ import type {
   AdminMemberWithUsage,
   ButikosStoreData,
   CancelledMemberInfo,
+  ConversationStatus,
+  ConversationThread,
   Customer,
+  InboxMessageItem,
   MemberAccount,
+  MessageChannel,
+  MessageDirection,
   Order,
   OrderStatus,
   PaymentStatus,
@@ -158,6 +163,7 @@ function loadTenantStore(memberId: string): ButikosStoreData {
             orders: parsed.orders,
             returns: parsed.returns,
             customers: parsed.customers,
+            messages: Array.isArray(parsed.messages) ? parsed.messages : [],
           };
           tenantStores.set(memberId, data);
           return data;
@@ -279,6 +285,7 @@ export function registerCustomerMember(input: {
     city: input.city?.trim() || undefined,
     instagramHandle: input.instagramHandle?.trim() || undefined,
     passwordHash: hashPasswordScrypt(password),
+    accountStatus: 'active',
     createdAt: new Date().toISOString(),
   };
 
@@ -335,6 +342,15 @@ export function authenticateCustomerMember(
     };
   }
 
+  if (found.accountStatus === 'frozen') {
+    return {
+      ok: false,
+      status: 403,
+      error:
+        'Hesabınız platform yöneticisi tarafından geçici olarak dondurulmuştur. Yeniden açtırmak için yönetici ile iletişime geçin.',
+    };
+  }
+
   return {
     ok: true,
     member: {
@@ -361,6 +377,9 @@ export function getCustomerMemberById(memberId: string) {
     phone: found.phone,
     city: found.city,
     instagramHandle: found.instagramHandle,
+    accountStatus: found.accountStatus ?? ('active' as const),
+    frozenAt: found.frozenAt,
+    frozenReason: found.frozenReason,
   };
 }
 
@@ -369,6 +388,10 @@ export function getCustomerMemberById(memberId: string) {
 export function getPlatformAdminData(): PlatformAdminData {
   const members: AdminMemberWithUsage[] = loadMembers().map((m) => {
     const tenant = loadTenantStore(m.id);
+    const totalMessages = (tenant.messages ?? []).reduce(
+      (sum, thread) => sum + thread.messages.length,
+      0
+    );
     return {
       id: m.id,
       username: m.username,
@@ -377,12 +400,16 @@ export function getPlatformAdminData(): PlatformAdminData {
       phone: m.phone,
       city: m.city,
       instagramHandle: m.instagramHandle,
+      accountStatus: m.accountStatus ?? 'active',
+      frozenAt: m.frozenAt,
+      frozenReason: m.frozenReason,
       createdAt: m.createdAt,
       usage: {
         productCount: tenant.products.length,
         orderCount: tenant.orders.length,
         customerCount: tenant.customers.length,
         returnCount: tenant.returns.length,
+        messageCount: totalMessages,
       },
     };
   });
@@ -390,6 +417,70 @@ export function getPlatformAdminData(): PlatformAdminData {
   return {
     members,
     cancelledMembers: loadCancelledMembers(),
+  };
+}
+
+export function freezeCustomerMember(
+  memberId: string,
+  reason?: string
+): { ok: true; data: PlatformAdminData } | { ok: false; status: number; error: string } {
+  const members = loadMembers();
+  const target = members.find((m) => m.id === memberId);
+  if (!target) {
+    return {
+      ok: false,
+      status: 404,
+      error: 'Dondurulacak üye işletme kaydı bulunamadı.',
+    };
+  }
+
+  const trimmedReason = reason?.trim().slice(0, 300) || undefined;
+  const updated = members.map((m) =>
+    m.id === memberId
+      ? {
+          ...m,
+          accountStatus: 'frozen' as const,
+          frozenAt: new Date().toISOString(),
+          frozenReason: trimmedReason,
+        }
+      : m
+  );
+  saveMembers(updated);
+
+  return {
+    ok: true,
+    data: getPlatformAdminData(),
+  };
+}
+
+export function unfreezeCustomerMember(
+  memberId: string
+): { ok: true; data: PlatformAdminData } | { ok: false; status: number; error: string } {
+  const members = loadMembers();
+  const target = members.find((m) => m.id === memberId);
+  if (!target) {
+    return {
+      ok: false,
+      status: 404,
+      error: 'Aktifleştirilecek üye işletme kaydı bulunamadı.',
+    };
+  }
+
+  const updated = members.map((m) =>
+    m.id === memberId
+      ? {
+          ...m,
+          accountStatus: 'active' as const,
+          frozenAt: undefined,
+          frozenReason: undefined,
+        }
+      : m
+  );
+  saveMembers(updated);
+
+  return {
+    ok: true,
+    data: getPlatformAdminData(),
   };
 }
 
@@ -782,6 +873,159 @@ export function updateTenantCustomer(
   const next: ButikosStoreData = {
     ...store,
     customers: store.customers.map((c) => (c.id === updated.id ? updated : c)),
+  };
+  saveTenantStore(memberId, next);
+  return next;
+}
+
+function normalizeContactKey(contact: string): string {
+  return contact.trim().toLowerCase().replace(/\s+/g, '');
+}
+
+export function recordTenantMessage(
+  memberId: string,
+  input: {
+    channel: MessageChannel;
+    senderName: string;
+    senderContact: string;
+    text: string;
+    direction?: MessageDirection;
+  }
+): ButikosStoreData {
+  const store = loadTenantStore(memberId);
+  const now = new Date().toISOString();
+  const direction: MessageDirection = input.direction ?? 'incoming';
+  const cleanName = input.senderName.trim().slice(0, 120) || 'Müşteri';
+  const cleanContact = input.senderContact.trim().slice(0, 120);
+  const cleanText = input.text.trim().slice(0, 2000);
+  const contactKey = normalizeContactKey(cleanContact);
+
+  const newMessage: InboxMessageItem = {
+    id: generateServerId('msg'),
+    direction,
+    text: cleanText,
+    createdAt: now,
+  };
+
+  const existingList = store.messages ?? [];
+  const existingIdx = existingList.findIndex(
+    (t) =>
+      t.channel === input.channel &&
+      normalizeContactKey(t.senderContact) === contactKey
+  );
+
+  let updatedThread: ConversationThread;
+  let remaining: ConversationThread[];
+
+  if (existingIdx >= 0) {
+    const existing = existingList[existingIdx];
+    updatedThread = {
+      ...existing,
+      senderName: cleanName || existing.senderName,
+      unreadCount:
+        direction === 'incoming' ? existing.unreadCount + 1 : existing.unreadCount,
+      status:
+        direction === 'incoming' && existing.status === 'Arşivlendi'
+          ? 'Açık'
+          : existing.status,
+      lastMessageAt: now,
+      messages: [...existing.messages, newMessage],
+    };
+    remaining = existingList.filter((_, i) => i !== existingIdx);
+  } else {
+    updatedThread = {
+      id: generateServerId('thr'),
+      channel: input.channel,
+      senderName: cleanName,
+      senderContact: cleanContact,
+      unreadCount: direction === 'incoming' ? 1 : 0,
+      status: 'Açık',
+      lastMessageAt: now,
+      messages: [newMessage],
+    };
+    remaining = existingList;
+  }
+
+  const next: ButikosStoreData = {
+    ...store,
+    messages: [updatedThread, ...remaining],
+  };
+  saveTenantStore(memberId, next);
+  return next;
+}
+
+export function replyTenantMessage(
+  memberId: string,
+  threadId: string,
+  text: string
+): ButikosStoreData {
+  const store = loadTenantStore(memberId);
+  const existingList = store.messages ?? [];
+  const target = existingList.find((t) => t.id === threadId);
+  if (!target) return store;
+
+  const now = new Date().toISOString();
+  const cleanText = text.trim().slice(0, 2000);
+  if (!cleanText) return store;
+
+  const replyItem: InboxMessageItem = {
+    id: generateServerId('msg'),
+    direction: 'outgoing',
+    text: cleanText,
+    createdAt: now,
+  };
+
+  const updatedThread: ConversationThread = {
+    ...target,
+    unreadCount: 0,
+    lastMessageAt: now,
+    messages: [...target.messages, replyItem],
+  };
+
+  const next: ButikosStoreData = {
+    ...store,
+    messages: [updatedThread, ...existingList.filter((t) => t.id !== threadId)],
+  };
+  saveTenantStore(memberId, next);
+  return next;
+}
+
+export function markTenantThreadRead(
+  memberId: string,
+  threadId: string
+): ButikosStoreData {
+  const store = loadTenantStore(memberId);
+  const existingList = store.messages ?? [];
+  const next: ButikosStoreData = {
+    ...store,
+    messages: existingList.map((t) =>
+      t.id === threadId ? { ...t, unreadCount: 0 } : t
+    ),
+  };
+  saveTenantStore(memberId, next);
+  return next;
+}
+
+export function updateTenantThreadStatus(
+  memberId: string,
+  threadId: string,
+  status: ConversationStatus,
+  linkedOrderNo?: string
+): ButikosStoreData {
+  const store = loadTenantStore(memberId);
+  const existingList = store.messages ?? [];
+  const next: ButikosStoreData = {
+    ...store,
+    messages: existingList.map((t) =>
+      t.id === threadId
+        ? {
+            ...t,
+            status,
+            unreadCount: 0,
+            linkedOrderNo: linkedOrderNo ?? t.linkedOrderNo,
+          }
+        : t
+    ),
   };
   saveTenantStore(memberId, next);
   return next;

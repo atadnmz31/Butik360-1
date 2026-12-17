@@ -4,6 +4,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  MessageSquare,
   Package,
   Plus,
   ShoppingBag,
@@ -19,6 +20,7 @@ interface LayoutProps {
   onNavigate: (section: NavSection) => void;
   lowStockCount: number;
   preparingOrdersCount?: number;
+  unreadMessagesCount?: number;
   pendingReturnsCount: number;
   primaryActionLabel: string;
   onPrimaryAction: () => void;
@@ -32,6 +34,7 @@ const SECTION_LABELS: Record<NavSection, string> = {
   dashboard: 'Ana Yönetim Paneli',
   products: 'Ürün ve Stok Yönetimi',
   orders: 'Sipariş Yönetimi',
+  messages: 'WhatsApp & Instagram Mesajları',
   profitability: 'Maliyet ve Kâr / Zarar',
   returns: 'İade Yönetimi',
   customers: 'Müşteri Yönetimi',
@@ -42,6 +45,7 @@ export function Layout({
   onNavigate,
   lowStockCount,
   preparingOrdersCount,
+  unreadMessagesCount,
   pendingReturnsCount,
   primaryActionLabel,
   onPrimaryAction,
@@ -75,6 +79,7 @@ export function Layout({
     { id: 'dashboard', label: 'Ana Panel', icon: LayoutDashboard },
     { id: 'products', label: 'Ürün ve Stok', icon: Package, count: lowStockCount },
     { id: 'orders', label: 'Siparişler', icon: ShoppingBag, count: preparingOrdersCount },
+    { id: 'messages', label: 'Mesajlar', icon: MessageSquare, count: unreadMessagesCount },
     { id: 'profitability', label: 'Maliyet ve Kâr', icon: BarChart3 },
     { id: 'returns', label: 'İadeler', icon: Undo2, count: pendingReturnsCount },
     { id: 'customers', label: 'Müşteriler', icon: Users },
@@ -158,7 +163,7 @@ export function Layout({
                   className={`text-xs font-mono tabular-nums shrink-0 ${
                     item.id === 'products'
                       ? 'text-amber-400'
-                      : item.id === 'orders'
+                      : item.id === 'orders' || item.id === 'messages'
                         ? 'text-teal-400'
                         : 'text-slate-400'
                   }`}
