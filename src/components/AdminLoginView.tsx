@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import {
-  ArrowLeft,
   Eye,
   EyeOff,
   Lock,
   ShieldCheck,
+  Store,
   UserPlus,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -134,8 +134,8 @@ export function AdminLoginView({
           onClick={onBackToStorefront}
           className="inline-flex items-center gap-2 text-sm font-medium text-slate-600 hover:text-slate-900 transition-colors"
         >
-          <ArrowLeft className="w-4 h-4" />
-          <span>Mağaza Vitrinine Dön</span>
+          <Store className="w-4 h-4" />
+          <span>Mağaza Vitrinine Git</span>
         </button>
       </div>
 

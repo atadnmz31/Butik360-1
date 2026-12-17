@@ -349,7 +349,7 @@ export function CustomerStorefront({
       {/* Top Bar Contract: Brand left, nav links center, account + cart right */}
       <header className="sticky top-0 z-30 h-16 bg-white border-b border-slate-200 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 sm:gap-6">
         <a
-          href="/"
+          href="/magaza"
           onClick={(e) => {
             e.preventDefault();
             switchTab('catalog');
@@ -847,7 +847,7 @@ export function CustomerStorefront({
               Üye Ol
             </a>
             <a
-              href="/giris"
+              href="/"
               onClick={(e) => {
                 if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
                   e.preventDefault();

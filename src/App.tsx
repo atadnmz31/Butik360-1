@@ -311,14 +311,14 @@ function Butik360Router() {
       <AdminLoginView
         initialMode={effectiveMode.initialMode}
         onBackToStorefront={() =>
-          navigateToPath({ kind: 'storefront', tab: 'catalog' }, '/')
+          navigateToPath({ kind: 'storefront', tab: 'catalog' }, '/magaza')
         }
         onLoginSuccess={(loggedInRole) => {
           if (loggedInRole === 'admin') {
             const target = postLoginSection || 'dashboard';
             navigateToPath({ kind: 'admin', section: target }, ROUTES[target].path);
           } else {
-            navigateToPath({ kind: 'storefront', tab: 'catalog' }, '/');
+            navigateToPath({ kind: 'storefront', tab: 'catalog' }, '/magaza');
           }
         }}
       />
@@ -334,11 +334,11 @@ function Butik360Router() {
             navigateToPath({ kind: 'admin', section: sec }, ROUTES[sec].path)
           }
           onOpenStorefront={() =>
-            navigateToPath({ kind: 'storefront', tab: 'catalog' }, '/')
+            navigateToPath({ kind: 'storefront', tab: 'catalog' }, '/magaza')
           }
           onLogoutSuccess={() => {
             setPostLoginSection('dashboard');
-            navigateToPath({ kind: 'login', initialMode: 'login' }, PUBLIC_ROUTES.login.path);
+            navigateToPath({ kind: 'login', initialMode: 'login' }, '/');
           }}
         />
       </StoreProvider>
@@ -357,13 +357,13 @@ function Butik360Router() {
             ? '/siparis-takip'
             : tab === 'account'
               ? '/hesabim'
-              : '/';
+              : '/magaza';
         navigateToPath({ kind: 'storefront', tab }, nextPath);
       }}
       onNavigateLogin={(initialMode = 'login') =>
         navigateToPath(
           { kind: 'login', initialMode },
-          initialMode === 'register' ? '/uye-ol' : '/giris'
+          initialMode === 'register' ? '/uye-ol' : '/'
         )
       }
       onNavigateAdminPanel={() =>

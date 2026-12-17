@@ -180,7 +180,7 @@ export function Layout({
         </div>
 
         <a
-          href="/"
+          href="/magaza"
           onClick={(e) => {
             if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
               e.preventDefault();

@@ -18,7 +18,7 @@ export const PUBLIC_ROUTES: Record<
   RouteMeta
 > = {
   catalog: {
-    path: '/',
+    path: '/magaza',
     title: 'Atölye Moda Butik — Koleksiyon & Online Sipariş | Butik360',
     description:
       'Özenle seçilmiş keten takımlar, saten elbiseler, dış giyim ve aksesuar koleksiyonumuzu inceleyin, kolayca sipariş verin.',
@@ -36,8 +36,8 @@ export const PUBLIC_ROUTES: Record<
       'Üye hesabınızla verdiğiniz siparişleri ve güncel kargo durumlarını görüntüleyin.',
   },
   login: {
-    path: '/giris',
-    title: 'Giriş Yap & Üye Ol | Butik360',
+    path: '/',
+    title: 'Butik360 — Giriş Yap & Üye Ol',
     description:
       'Butik360 üye müşteri ve yönetici giriş ekranı. Kullanıcı adı ve parolanızla oturum açın veya hemen üye olun.',
   },
@@ -92,12 +92,6 @@ export function resolveRouteFromPath(pathname: string): AppViewMode {
   const clean = pathname.replace(/\/+$/, '') || '/';
   switch (clean) {
     case '/':
-    case '/magaza':
-      return { kind: 'storefront', tab: 'catalog' };
-    case '/siparis-takip':
-      return { kind: 'storefront', tab: 'tracking' };
-    case '/hesabim':
-      return { kind: 'storefront', tab: 'account' };
     case '/giris':
     case '/yonetici-giris':
     case '/login':
@@ -105,6 +99,13 @@ export function resolveRouteFromPath(pathname: string): AppViewMode {
     case '/uye-ol':
     case '/kayit':
       return { kind: 'login', initialMode: 'register' };
+    case '/magaza':
+    case '/koleksiyon':
+      return { kind: 'storefront', tab: 'catalog' };
+    case '/siparis-takip':
+      return { kind: 'storefront', tab: 'tracking' };
+    case '/hesabim':
+      return { kind: 'storefront', tab: 'account' };
     case '/yonetici':
     case '/panel':
     case '/admin':
@@ -127,6 +128,6 @@ export function resolveRouteFromPath(pathname: string): AppViewMode {
     case '/musteriler':
       return { kind: 'admin', section: 'customers' };
     default:
-      return { kind: 'storefront', tab: 'catalog' };
+      return { kind: 'login', initialMode: 'login' };
   }
 }
