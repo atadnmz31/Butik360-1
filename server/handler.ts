@@ -21,14 +21,15 @@ import {
   authenticateCustomerMember,
   createAdminOrder,
   createAdminReturn,
-  createPublicCustomerOrder,
+  createCustomerOrder,
+  createCustomerReturn,
   deleteAdminProduct,
   getAdminStore,
   getCustomerMemberById,
+  getCustomerProducts,
   getOrdersForMember,
-  getPublicCatalog,
   registerCustomerMember,
-  resetAdminStore,
+  terminateCustomerMember,
   trackPublicOrder,
   updateAdminCustomer,
   updateAdminOrderPaymentStatus,
@@ -36,6 +37,7 @@ import {
   updateAdminProduct,
   updateAdminProductCosts,
   updateAdminReturnStatus,
+  updateCustomerProfile,
 } from './store.ts';
 import type {
   Customer,
@@ -147,7 +149,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
           authenticated: true,
           role: 'admin',
           username: session.sub,
-          fullName: 'Atölye Moda Yöneticisi',
+          fullName: 'Butik360 Yöneticisi',
           setupRequired: false,
           envMissing: false,
         },
@@ -158,16 +160,30 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       ? getCustomerMemberById(session.memberId)
       : null;
 
+    if (!member) {
+      return {
+        status: 200,
+        headers: {
+          'Set-Cookie': buildClearSessionCookieHeader(req.isHttps),
+        },
+        body: {
+          authenticated: false,
+          setupRequired: cfg.canSetupFirstRun,
+          envMissing: cfg.envMissing,
+        },
+      };
+    }
+
     return {
       status: 200,
       body: {
         authenticated: true,
         role: 'customer',
-        username: member?.username ?? session.sub,
-        fullName: member?.fullName ?? session.fullName,
-        phone: member?.phone,
-        city: member?.city,
-        instagramHandle: member?.instagramHandle,
+        username: member.username,
+        fullName: member.fullName,
+        phone: member.phone,
+        city: member.city,
+        instagramHandle: member.instagramHandle,
         setupRequired: cfg.canSetupFirstRun,
         envMissing: cfg.envMissing,
       },
@@ -198,7 +214,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
     const token = createSessionToken({
       username: AUTHORIZED_ADMIN_USERNAME,
       role: 'admin',
-      fullName: 'Atölye Moda Yöneticisi',
+      fullName: 'Butik360 Yöneticisi',
     });
     return {
       status: 200,
@@ -209,7 +225,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
         authenticated: true,
         role: 'admin',
         username: AUTHORIZED_ADMIN_USERNAME,
-        fullName: 'Atölye Moda Yöneticisi',
+        fullName: 'Butik360 Yöneticisi',
       },
     };
   }
@@ -304,7 +320,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       const token = createSessionToken({
         username: AUTHORIZED_ADMIN_USERNAME,
         role: 'admin',
-        fullName: 'Atölye Moda Yöneticisi',
+        fullName: 'Butik360 Yöneticisi',
       });
       return {
         status: 200,
@@ -315,7 +331,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
           authenticated: true,
           role: 'admin',
           username: AUTHORIZED_ADMIN_USERNAME,
-          fullName: 'Atölye Moda Yöneticisi',
+          fullName: 'Butik360 Yöneticisi',
         },
       };
     }
@@ -361,40 +377,170 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
     };
   }
 
-  // ------------------ PUBLIC & MEMBER CUSTOMER ROUTES ------------------
-  if (pathname === '/api/public/catalog' && method === 'GET') {
+  // ------------------ AUTHENTICATED CUSTOMER PORTAL ROUTES ------------------
+  if (pathname === '/api/customer/products' && method === 'GET') {
+    if (!session || session.role !== 'customer' || !session.memberId) {
+      return {
+        status: 401,
+        body: { error: 'Ürünleri görüntülemek için üye girişi yapın.' },
+      };
+    }
+    const activeMember = getCustomerMemberById(session.memberId);
+    if (!activeMember) {
+      return {
+        status: 401,
+        headers: { 'Set-Cookie': buildClearSessionCookieHeader(req.isHttps) },
+        body: { error: 'Üyeliğiniz sonlandırılmıştır.' },
+      };
+    }
     return {
       status: 200,
-      body: { products: getPublicCatalog() },
+      body: { products: getCustomerProducts() },
     };
   }
 
-  if (pathname === '/api/public/orders' && method === 'POST') {
+  if (pathname === '/api/customer/orders' && method === 'GET') {
+    if (!session || session.role !== 'customer' || !session.memberId) {
+      return {
+        status: 401,
+        body: { error: 'Sipariş geçmişinizi görmek için üye girişi yapın.' },
+      };
+    }
+    const activeMember = getCustomerMemberById(session.memberId);
+    if (!activeMember) {
+      return {
+        status: 401,
+        headers: {
+          'Set-Cookie': buildClearSessionCookieHeader(req.isHttps),
+        },
+        body: { error: 'Üyeliğiniz sonlandırılmıştır.' },
+      };
+    }
+    return {
+      status: 200,
+      body: { orders: getOrdersForMember(session.memberId) },
+    };
+  }
+
+  if (pathname === '/api/customer/orders' && method === 'POST') {
+    if (!session || session.role !== 'customer' || !session.memberId) {
+      return {
+        status: 401,
+        body: { error: 'Sipariş vermek için üye girişi yapmanız gerekir.' },
+      };
+    }
+    const activeMember = getCustomerMemberById(session.memberId);
+    if (!activeMember) {
+      return {
+        status: 401,
+        headers: { 'Set-Cookie': buildClearSessionCookieHeader(req.isHttps) },
+        body: { error: 'Üyeliğiniz sonlandırılmıştır.' },
+      };
+    }
     const body = (req.body ?? {}) as {
-      customerName?: string;
-      customerPhone?: string;
+      items?: Array<{ productId: string; variantId: string; quantity: number }>;
+      paymentMethod?: 'Kapıda Ödeme' | 'Havale / EFT';
+      notes?: string;
+    };
+    const res = createCustomerOrder(session.memberId, {
+      items: Array.isArray(body.items) ? body.items : [],
+      paymentMethod: body.paymentMethod,
+      notes: typeof body.notes === 'string' ? body.notes : undefined,
+    });
+    if (!res.ok) {
+      return { status: res.status, body: { error: res.error } };
+    }
+    return { status: 201, body: { order: res.order } };
+  }
+
+  if (pathname === '/api/customer/returns' && method === 'POST') {
+    if (!session || session.role !== 'customer' || !session.memberId) {
+      return {
+        status: 401,
+        body: { error: 'İade talebi oluşturmak için üye girişi yapmanız gerekir.' },
+      };
+    }
+    const activeMember = getCustomerMemberById(session.memberId);
+    if (!activeMember) {
+      return {
+        status: 401,
+        headers: { 'Set-Cookie': buildClearSessionCookieHeader(req.isHttps) },
+        body: { error: 'Üyeliğiniz sonlandırılmıştır.' },
+      };
+    }
+    const body = (req.body ?? {}) as {
+      orderId?: string;
+      productId?: string;
+      variantId?: string;
+      quantity?: number;
+      reason?: string;
+    };
+    const res = createCustomerReturn(session.memberId, {
+      orderId: String(body.orderId ?? ''),
+      productId: String(body.productId ?? ''),
+      variantId: String(body.variantId ?? ''),
+      quantity: Number(body.quantity ?? 1),
+      reason: String(body.reason ?? ''),
+    });
+    if (!res.ok) {
+      return { status: res.status, body: { error: res.error } };
+    }
+    return { status: 201, body: { returnNo: res.returnNo } };
+  }
+
+  if (pathname === '/api/customer/profile' && method === 'PATCH') {
+    if (!session || session.role !== 'customer' || !session.memberId) {
+      return {
+        status: 401,
+        body: { error: 'Profil bilgilerinizi güncellemek için üye girişi yapın.' },
+      };
+    }
+    const activeMember = getCustomerMemberById(session.memberId);
+    if (!activeMember) {
+      return {
+        status: 401,
+        headers: { 'Set-Cookie': buildClearSessionCookieHeader(req.isHttps) },
+        body: { error: 'Üyeliğiniz sonlandırılmıştır.' },
+      };
+    }
+    const body = (req.body ?? {}) as {
+      fullName?: string;
+      phone?: string;
       city?: string;
       instagramHandle?: string;
-      notes?: string;
-      items?: Array<{ productId: string; variantId: string; quantity: number }>;
     };
-    const result = createPublicCustomerOrder({
-      memberId: session?.role === 'customer' ? session.memberId : undefined,
-      customerName: String(body.customerName ?? ''),
-      customerPhone: String(body.customerPhone ?? ''),
-      city: body.city ? String(body.city) : undefined,
-      instagramHandle: body.instagramHandle ? String(body.instagramHandle) : undefined,
-      notes: body.notes ? String(body.notes) : undefined,
-      items: Array.isArray(body.items) ? body.items : [],
+    const res = updateCustomerProfile(session.memberId, {
+      fullName: String(body.fullName ?? ''),
+      phone: String(body.phone ?? ''),
+      city: typeof body.city === 'string' ? body.city : undefined,
+      instagramHandle:
+        typeof body.instagramHandle === 'string' ? body.instagramHandle : undefined,
     });
-
-    if (!result.ok) {
-      return { status: result.status, body: { error: result.error } };
+    if (!res.ok) {
+      return { status: res.status, body: { error: res.error } };
     }
-    return { status: 201, body: { order: result.order } };
+    return { status: 200, body: { member: res.member } };
   }
 
-  if (pathname === '/api/public/track-order' && method === 'POST') {
+  if (pathname === '/api/customer/track-order' && method === 'POST') {
+    if (!session) {
+      return {
+        status: 401,
+        body: { error: 'Sipariş sorgulamak için giriş yapmanız gerekir.' },
+      };
+    }
+    if (
+      session.role === 'customer' &&
+      (!session.memberId || !getCustomerMemberById(session.memberId))
+    ) {
+      return {
+        status: 401,
+        headers: {
+          'Set-Cookie': buildClearSessionCookieHeader(req.isHttps),
+        },
+        body: { error: 'Üyeliğiniz sonlandırılmıştır.' },
+      };
+    }
     const body = (req.body ?? {}) as { orderNo?: string; phone?: string };
     const tracked = trackPublicOrder(
       String(body.orderNo ?? ''),
@@ -409,19 +555,6 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       };
     }
     return { status: 200, body: { order: tracked } };
-  }
-
-  if (pathname === '/api/customer/orders' && method === 'GET') {
-    if (!session || session.role !== 'customer' || !session.memberId) {
-      return {
-        status: 401,
-        body: { error: 'Sipariş geçmişinizi görmek için üye girişi yapın.' },
-      };
-    }
-    return {
-      status: 200,
-      body: { orders: getOrdersForMember(session.memberId) },
-    };
   }
 
   // ------------------ PROTECTED ADMIN ROUTES ------------------
@@ -441,10 +574,6 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
 
     if (pathname === '/api/admin/store' && method === 'GET') {
       return { status: 200, body: getAdminStore() };
-    }
-
-    if (pathname === '/api/admin/reset-demo' && method === 'POST') {
-      return { status: 200, body: resetAdminStore() };
     }
 
     if (pathname === '/api/admin/products' && method === 'POST') {
@@ -587,6 +716,18 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
         return { status: 400, body: { error: 'Geçersiz müşteri verisi.' } };
       }
       return { status: 200, body: updateAdminCustomer(body) };
+    }
+
+    const memberMatch = pathname.match(/^\/api\/admin\/members\/([^/]+)$/);
+    if (memberMatch && method === 'DELETE') {
+      const memberId = decodeURIComponent(memberMatch[1]);
+      const body = (req.body ?? {}) as { reason?: string };
+      const reason = typeof body.reason === 'string' ? body.reason : undefined;
+      const res = terminateCustomerMember(memberId, reason);
+      if (!res.ok) {
+        return { status: res.status, body: { error: res.error } };
+      }
+      return { status: 200, body: res.store };
     }
 
     return { status: 404, body: { error: 'Yönetici API uç noktası bulunamadı.' } };

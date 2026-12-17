@@ -405,51 +405,59 @@ export function DashboardView({ onNavigate, onSelectOrder }: DashboardViewProps)
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-sm">
-              {recentOrders.map((order) => {
-                const totalItems = order.items.reduce((s, i) => s + i.quantity, 0);
-                const statusColor =
-                  order.status === 'Teslim Edildi'
-                    ? 'text-emerald-700'
-                    : order.status === 'Kargolandı'
-                      ? 'text-sky-700'
-                      : order.status === 'İptal Edildi'
-                        ? 'text-red-600'
-                        : 'text-amber-700';
-                return (
-                  <tr
-                    key={order.id}
-                    onClick={() => onSelectOrder(order)}
-                    className="hover:bg-slate-50 cursor-pointer transition-colors"
-                  >
-                    <td className="py-3 px-5 font-mono text-xs font-semibold text-slate-900 whitespace-nowrap">
-                      {order.orderNo}
-                    </td>
-                    <td className="py-3 px-4 whitespace-nowrap">
-                      <div className="font-medium text-slate-900">{order.customerName}</div>
-                      <div className="text-xs text-slate-500 font-mono tabular-nums">
-                        {order.customerPhone}
-                      </div>
-                    </td>
-                    <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
-                      {order.channel}
-                    </td>
-                    <td className="py-3 px-4 text-slate-700 max-w-[240px] truncate">
-                      {order.items[0]?.productName}
-                      {order.items.length > 1 ? ` +${order.items.length - 1} ürün` : ''} (
-                      {totalItems} adet)
-                    </td>
-                    <td className="py-3 px-4 text-xs text-slate-500 font-mono tabular-nums whitespace-nowrap">
-                      {formatDateTime(order.createdAt)}
-                    </td>
-                    <td className={`py-3 px-4 text-xs font-medium whitespace-nowrap ${statusColor}`}>
-                      {order.status}
-                    </td>
-                    <td className="py-3 px-5 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
-                      {formatTRY(order.totalAmount)}
-                    </td>
-                  </tr>
-                );
-              })}
+              {recentOrders.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="py-10 px-5 text-center text-sm text-slate-500">
+                    Henüz sipariş kaydı bulunmuyor. İlk siparişiniz geldiğinde burada görüntülenecektir.
+                  </td>
+                </tr>
+              ) : (
+                recentOrders.map((order) => {
+                  const totalItems = order.items.reduce((s, i) => s + i.quantity, 0);
+                  const statusColor =
+                    order.status === 'Teslim Edildi'
+                      ? 'text-emerald-700'
+                      : order.status === 'Kargolandı'
+                        ? 'text-sky-700'
+                        : order.status === 'İptal Edildi'
+                          ? 'text-red-600'
+                          : 'text-amber-700';
+                  return (
+                    <tr
+                      key={order.id}
+                      onClick={() => onSelectOrder(order)}
+                      className="hover:bg-slate-50 cursor-pointer transition-colors"
+                    >
+                      <td className="py-3 px-5 font-mono text-xs font-semibold text-slate-900 whitespace-nowrap">
+                        {order.orderNo}
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <div className="font-medium text-slate-900">{order.customerName}</div>
+                        <div className="text-xs text-slate-500 font-mono tabular-nums">
+                          {order.customerPhone}
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
+                        {order.channel}
+                      </td>
+                      <td className="py-3 px-4 text-slate-700 max-w-[240px] truncate">
+                        {order.items[0]?.productName}
+                        {order.items.length > 1 ? ` +${order.items.length - 1} ürün` : ''} (
+                        {totalItems} adet)
+                      </td>
+                      <td className="py-3 px-4 text-xs text-slate-500 font-mono tabular-nums whitespace-nowrap">
+                        {formatDateTime(order.createdAt)}
+                      </td>
+                      <td className={`py-3 px-4 text-xs font-medium whitespace-nowrap ${statusColor}`}>
+                        {order.status}
+                      </td>
+                      <td className="py-3 px-5 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
+                        {formatTRY(order.totalAmount)}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>

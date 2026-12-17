@@ -6,9 +6,7 @@ import {
   Menu,
   Package,
   Plus,
-  RotateCcw,
   ShoppingBag,
-  Store,
   Undo2,
   Users,
   X,
@@ -23,10 +21,8 @@ interface LayoutProps {
   pendingReturnsCount: number;
   primaryActionLabel: string;
   onPrimaryAction: () => void;
-  onResetDemo: () => void;
   adminEmail?: string;
   onLogout: () => void;
-  onOpenStorefront: () => void;
   children: React.ReactNode;
 }
 
@@ -46,14 +42,11 @@ export function Layout({
   pendingReturnsCount,
   primaryActionLabel,
   onPrimaryAction,
-  onResetDemo,
   adminEmail,
   onLogout,
-  onOpenStorefront,
   children,
 }: LayoutProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [confirmReset, setConfirmReset] = useState(false);
 
   useEffect(() => {
     if (!mobileOpen) return;
@@ -170,65 +163,14 @@ export function Layout({
         })}
       </nav>
 
-      {/* Bottom boutique account, storefront, reset & logout controls */}
+      {/* Bottom boutique account & logout controls */}
       <div className="p-4 border-t border-slate-800/80 space-y-2.5 shrink-0">
         <div className="px-2 pb-1">
-          <div className="text-sm font-medium text-white truncate">Atölye Moda Butik</div>
+          <div className="text-sm font-medium text-white truncate">Butik360 Mağaza</div>
           <div className="text-xs text-slate-400 truncate mt-0.5">
             {adminEmail ? `@${adminEmail} · Yönetici` : 'Yönetici Oturumu'}
           </div>
         </div>
-
-        <a
-          href="/magaza"
-          onClick={(e) => {
-            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-              e.preventDefault();
-              onOpenStorefront();
-              setMobileOpen(false);
-            }
-          }}
-          className="w-full flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-900 rounded-lg transition-colors whitespace-nowrap"
-        >
-          <Store className="w-3.5 h-3.5 shrink-0" />
-          <span>Müşteri Vitrini</span>
-        </a>
-
-        {!confirmReset ? (
-          <button
-            type="button"
-            onClick={() => setConfirmReset(true)}
-            className="w-full flex items-center gap-2 px-3 py-2 text-xs font-medium text-slate-400 hover:text-white hover:bg-slate-900 rounded-lg transition-colors whitespace-nowrap"
-          >
-            <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-            <span>Örnek Verileri Sıfırla</span>
-          </button>
-        ) : (
-          <div className="p-2.5 bg-slate-900 border border-slate-800 rounded-lg space-y-2">
-            <p className="text-xs text-slate-300 leading-relaxed">
-              Başlangıç verileri geri yüklensin mi?
-            </p>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  onResetDemo();
-                  setConfirmReset(false);
-                }}
-                className="flex-1 px-2.5 py-1.5 text-xs font-medium bg-teal-600 text-white rounded-md hover:bg-teal-500 transition-colors whitespace-nowrap"
-              >
-                Evet, Sıfırla
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmReset(false)}
-                className="px-2.5 py-1.5 text-xs font-medium text-slate-400 hover:text-white rounded-md transition-colors whitespace-nowrap"
-              >
-                İptal
-              </button>
-            </div>
-          </div>
-        )}
 
         <button
           type="button"

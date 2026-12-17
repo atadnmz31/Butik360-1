@@ -17,6 +17,8 @@ const EMPTY_STORE: ButikosStoreData = {
   orders: [],
   returns: [],
   customers: [],
+  members: [],
+  cancelledMembers: [],
 };
 
 interface StoreContextValue extends ButikosStoreData {
@@ -48,7 +50,7 @@ interface StoreContextValue extends ButikosStoreData {
   updateReturnStatus: (returnId: string, status: ReturnStatus, restockOnApprove?: boolean) => void;
   addCustomer: (input: Omit<Customer, 'id' | 'createdAt'>) => void;
   updateCustomer: (customer: Customer) => void;
-  resetDemoData: () => void;
+  terminateMember: (memberId: string, reason?: string) => Promise<boolean>;
 }
 
 const StoreContext = createContext<StoreContextValue | null>(null);
@@ -119,7 +121,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           return;
         }
         if (!res.ok) {
-          return;
+          return false;
         }
         const json = (await res.json()) as
           | ButikosStoreData
@@ -129,8 +131,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         } else {
           setData(json as ButikosStoreData);
         }
+        return true;
       } catch {
         // Keep current view state on transient network failure
+        return false;
       }
     },
     [refreshStatus]
@@ -224,8 +228,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     );
   };
 
-  const resetDemoData = () => {
-    void mutateAdmin('/api/admin/reset-demo', 'POST');
+  const terminateMember = async (memberId: string, reason?: string): Promise<boolean> => {
+    const ok = await mutateAdmin(
+      `/api/admin/members/${encodeURIComponent(memberId)}`,
+      'DELETE',
+      { reason }
+    );
+    return Boolean(ok);
   };
 
   return (
@@ -247,7 +256,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         updateReturnStatus,
         addCustomer,
         updateCustomer,
-        resetDemoData,
+        terminateMember,
       }}
     >
       {children}

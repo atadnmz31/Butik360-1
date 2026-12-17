@@ -122,11 +122,37 @@ export interface MemberAccount {
   createdAt: string;
 }
 
+export interface AdminMemberInfo {
+  id: string;
+  username: string;
+  fullName: string;
+  phone: string;
+  city?: string;
+  instagramHandle?: string;
+  customerId: string;
+  createdAt: string;
+}
+
+export interface CancelledMemberInfo {
+  id: string;
+  username: string;
+  fullName: string;
+  phone: string;
+  city?: string;
+  instagramHandle?: string;
+  customerId: string;
+  registeredAt: string;
+  cancelledAt: string;
+  reason?: string;
+}
+
 export interface ButikosStoreData {
   products: Product[];
   orders: Order[];
   returns: ReturnRequest[];
   customers: Customer[];
+  members: AdminMemberInfo[];
+  cancelledMembers: CancelledMemberInfo[];
 }
 
 export interface PublicProductVariant {
@@ -147,13 +173,17 @@ export interface PublicProduct {
 }
 
 export interface CustomerOrderSummary {
+  id: string;
   orderNo: string;
   status: string;
   paymentStatus: string;
   channel: string;
   totalAmount: number;
+  notes?: string;
   createdAt: string;
   items: Array<{
+    productId: string;
+    variantId: string;
     productName: string;
     size: string;
     color: string;

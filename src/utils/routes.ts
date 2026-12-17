@@ -1,10 +1,8 @@
 import { NavSection } from '../types/butikos';
 
-export type StorefrontTab = 'catalog' | 'tracking' | 'account';
-
 export type AppViewMode =
-  | { kind: 'storefront'; tab: StorefrontTab }
   | { kind: 'login'; initialMode?: 'login' | 'register' }
+  | { kind: 'customer' }
   | { kind: 'admin'; section: NavSection };
 
 export interface RouteMeta {
@@ -13,33 +11,24 @@ export interface RouteMeta {
   description: string;
 }
 
-export const PUBLIC_ROUTES: Record<
-  'catalog' | 'tracking' | 'account' | 'login',
-  RouteMeta
-> = {
-  catalog: {
-    path: '/magaza',
-    title: 'Atölye Moda Butik — Koleksiyon & Online Sipariş | Butik360',
-    description:
-      'Özenle seçilmiş keten takımlar, saten elbiseler, dış giyim ve aksesuar koleksiyonumuzu inceleyin, kolayca sipariş verin.',
-  },
-  tracking: {
-    path: '/siparis-takip',
-    title: 'Sipariş Takibi | Butik360',
-    description:
-      'Sipariş numaranız ve telefon numaranız ile siparişinizin hazırlanma ve kargo durumunu anlık sorgulayın.',
-  },
-  account: {
-    path: '/hesabim',
-    title: 'Siparişlerim | Butik360',
-    description:
-      'Üye hesabınızla verdiğiniz siparişleri ve güncel kargo durumlarını görüntüleyin.',
-  },
+export const PUBLIC_ROUTES: Record<'login' | 'register' | 'customer', RouteMeta> = {
   login: {
     path: '/',
     title: 'Butik360 — Giriş Yap & Üye Ol',
     description:
       'Butik360 üye müşteri ve yönetici giriş ekranı. Kullanıcı adı ve parolanızla oturum açın veya hemen üye olun.',
+  },
+  register: {
+    path: '/uye-ol',
+    title: 'Üye Ol | Butik360',
+    description:
+      'Butik360 müşteri hesabınızı oluşturun, siparişlerinizi ve kargo süreçlerinizi kolayca takip edin.',
+  },
+  customer: {
+    path: '/hesabim',
+    title: 'Üye Hesabım & Siparişlerim | Butik360',
+    description:
+      'Üyelik bilgilerinizi görüntüleyin, geçmiş ve güncel siparişlerinizin durumunu anlık takip edin.',
   },
 };
 
@@ -82,9 +71,9 @@ export const ROUTES: Record<NavSection, RouteMeta & { section: NavSection }> = {
   customers: {
     section: 'customers',
     path: '/yonetici/musteriler',
-    title: 'Müşteri Yönetimi | Butik360',
+    title: 'Müşteri ve Üyelik Yönetimi | Butik360',
     description:
-      'Butik müşterilerinizin iletişim bilgilerini, sipariş geçmişlerini ve toplam harcama tutarlarını yönetin.',
+      'Butik müşterilerinizin ve kayıtlı üyelerinizin tüm bilgilerini, sipariş geçmişlerini ve toplam harcamalarını yönetin.',
   },
 };
 
@@ -95,17 +84,15 @@ export function resolveRouteFromPath(pathname: string): AppViewMode {
     case '/giris':
     case '/yonetici-giris':
     case '/login':
+    case '/magaza':
+    case '/koleksiyon':
       return { kind: 'login', initialMode: 'login' };
     case '/uye-ol':
     case '/kayit':
       return { kind: 'login', initialMode: 'register' };
-    case '/magaza':
-    case '/koleksiyon':
-      return { kind: 'storefront', tab: 'catalog' };
-    case '/siparis-takip':
-      return { kind: 'storefront', tab: 'tracking' };
     case '/hesabim':
-      return { kind: 'storefront', tab: 'account' };
+    case '/siparis-takip':
+      return { kind: 'customer' };
     case '/yonetici':
     case '/panel':
     case '/admin':

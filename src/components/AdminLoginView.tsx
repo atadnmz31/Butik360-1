@@ -4,7 +4,6 @@ import {
   EyeOff,
   Lock,
   ShieldCheck,
-  Store,
   UserPlus,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -12,13 +11,11 @@ import { UserRole } from '../types/butikos';
 
 interface AdminLoginViewProps {
   initialMode?: 'login' | 'register';
-  onBackToStorefront: () => void;
   onLoginSuccess: (role: UserRole) => void;
 }
 
 export function AdminLoginView({
   initialMode = 'login',
-  onBackToStorefront,
   onLoginSuccess,
 }: AdminLoginViewProps) {
   const { setupRequired, envMissing, login, register, setupFirstRun } = useAuth();
@@ -127,19 +124,8 @@ export function AdminLoginView({
   };
 
   return (
-    <div className="min-h-dvh bg-slate-50 flex flex-col justify-between px-4 py-8 sm:px-6">
-      <div className="max-w-md w-full mx-auto">
-        <button
-          type="button"
-          onClick={onBackToStorefront}
-          className="inline-flex items-center gap-2 text-sm font-medium text-slate-600 hover:text-slate-900 transition-colors"
-        >
-          <Store className="w-4 h-4" />
-          <span>Mağaza Vitrinine Git</span>
-        </button>
-      </div>
-
-      <main className="max-w-md w-full mx-auto my-8">
+    <div className="min-h-dvh bg-slate-50 flex flex-col justify-center px-4 py-8 sm:px-6">
+      <main className="max-w-md w-full mx-auto my-4">
         <div className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-6">
           {/* Brand lockup */}
           <div className="space-y-3">

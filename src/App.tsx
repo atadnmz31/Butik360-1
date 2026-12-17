@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { AdminLoginView } from './components/AdminLoginView';
-import { CustomerStorefront } from './components/CustomerStorefront';
+import { CustomerPortalView } from './components/CustomerPortalView';
 import { Layout } from './components/Layout';
 import { NewOrderModal } from './components/NewOrderModal';
 import { OrderDetailModal } from './components/OrderDetailModal';
@@ -54,17 +54,14 @@ function setMetaTag(
 function AdminWorkspace({
   activeSection,
   onNavigateAdmin,
-  onOpenStorefront,
   onLogoutSuccess,
 }: {
   activeSection: NavSection;
   onNavigateAdmin: (section: NavSection) => void;
-  onOpenStorefront: () => void;
   onLogoutSuccess: () => void;
 }) {
   const { username, logout } = useAuth();
-  const { products, returns, storeLoading, storeError, reloadStore, resetDemoData } =
-    useStore();
+  const { products, returns, storeLoading, storeError, reloadStore } = useStore();
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
 
   const [quickNewOrderModal, setQuickNewOrderModal] = useState(false);
@@ -126,10 +123,8 @@ function AdminWorkspace({
       pendingReturnsCount={pendingReturnsCount}
       primaryActionLabel={primaryActionLabel}
       onPrimaryAction={handlePrimaryAction}
-      onResetDemo={resetDemoData}
       adminEmail={username}
       onLogout={handleLogout}
-      onOpenStorefront={onOpenStorefront}
     >
       {storeError ? (
         <div className="bg-white border border-slate-200 rounded-xl p-8 text-center space-y-3">
@@ -212,7 +207,7 @@ function Butik360Router() {
   const [routeMode, setRouteMode] = useState<AppViewMode>(() =>
     typeof window !== 'undefined'
       ? resolveRouteFromPath(window.location.pathname)
-      : { kind: 'storefront', tab: 'catalog' }
+      : { kind: 'login', initialMode: 'login' }
   );
   const [postLoginSection, setPostLoginSection] = useState<NavSection>('dashboard');
 
@@ -232,7 +227,7 @@ function Butik360Router() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  // Remember which admin section was requested before redirecting unauthenticated visitors to login
+  // Remember requested admin section if unauthenticated visitor visits /yonetici*
   useEffect(() => {
     if (!loading && (!authenticated || role !== 'admin') && routeMode.kind === 'admin') {
       setPostLoginSection(routeMode.section);
@@ -241,23 +236,36 @@ function Butik360Router() {
 
   // Strict role enforcement on routes:
   // - Admin routes require authenticated === true && role === 'admin'
-  // - Logged-in customers attempting to open /yonetici directly are returned to storefront
-  // - Unauthenticated visitors attempting /yonetici see the unified login view
+  // - Customer portal requires authenticated === true && role === 'customer'
+  // - Unauthenticated visitors always land on unified login / register screen
   const effectiveMode: AppViewMode = useMemo(() => {
     if (routeMode.kind === 'admin') {
       if (!authenticated) {
         return { kind: 'login', initialMode: 'login' };
       }
       if (role !== 'admin') {
-        return { kind: 'storefront', tab: 'catalog' };
+        return { kind: 'customer' };
       }
+      return routeMode;
     }
+
+    if (routeMode.kind === 'customer') {
+      if (!authenticated) {
+        return { kind: 'login', initialMode: 'login' };
+      }
+      if (role === 'admin') {
+        return { kind: 'admin', section: postLoginSection };
+      }
+      return routeMode;
+    }
+
     if (routeMode.kind === 'login' && authenticated) {
       if (role === 'admin') {
         return { kind: 'admin', section: postLoginSection };
       }
-      return { kind: 'storefront', tab: 'catalog' };
+      return { kind: 'customer' };
     }
+
     return routeMode;
   }, [routeMode, authenticated, role, postLoginSection]);
 
@@ -266,9 +274,11 @@ function Butik360Router() {
     const meta =
       effectiveMode.kind === 'admin'
         ? ROUTES[effectiveMode.section]
-        : effectiveMode.kind === 'login'
-          ? PUBLIC_ROUTES.login
-          : PUBLIC_ROUTES[effectiveMode.tab];
+        : effectiveMode.kind === 'customer'
+          ? PUBLIC_ROUTES.customer
+          : effectiveMode.initialMode === 'register'
+            ? PUBLIC_ROUTES.register
+            : PUBLIC_ROUTES.login;
 
     document.title = meta.title;
     const currentUrl = window.location.origin + meta.path;
@@ -298,30 +308,11 @@ function Butik360Router() {
     canonical.setAttribute('href', currentUrl);
   }, [effectiveMode]);
 
-  if (loading && routeMode.kind !== 'storefront') {
+  if (loading) {
     return (
       <div className="min-h-dvh bg-slate-50 p-6 max-w-[1200px] mx-auto">
         <PageSkeleton />
       </div>
-    );
-  }
-
-  if (effectiveMode.kind === 'login') {
-    return (
-      <AdminLoginView
-        initialMode={effectiveMode.initialMode}
-        onBackToStorefront={() =>
-          navigateToPath({ kind: 'storefront', tab: 'catalog' }, '/magaza')
-        }
-        onLoginSuccess={(loggedInRole) => {
-          if (loggedInRole === 'admin') {
-            const target = postLoginSection || 'dashboard';
-            navigateToPath({ kind: 'admin', section: target }, ROUTES[target].path);
-          } else {
-            navigateToPath({ kind: 'storefront', tab: 'catalog' }, '/magaza');
-          }
-        }}
-      />
     );
   }
 
@@ -333,9 +324,6 @@ function Butik360Router() {
           onNavigateAdmin={(sec) =>
             navigateToPath({ kind: 'admin', section: sec }, ROUTES[sec].path)
           }
-          onOpenStorefront={() =>
-            navigateToPath({ kind: 'storefront', tab: 'catalog' }, '/magaza')
-          }
           onLogoutSuccess={() => {
             setPostLoginSection('dashboard');
             navigateToPath({ kind: 'login', initialMode: 'login' }, '/');
@@ -345,30 +333,30 @@ function Butik360Router() {
     );
   }
 
-  const storefrontTab =
-    effectiveMode.kind === 'storefront' ? effectiveMode.tab : 'catalog';
+  if (effectiveMode.kind === 'customer' && authenticated && role === 'customer') {
+    return (
+      <CustomerPortalView
+        onLogoutSuccess={() => {
+          navigateToPath({ kind: 'login', initialMode: 'login' }, '/');
+        }}
+      />
+    );
+  }
+
+  const initialLoginMode =
+    effectiveMode.kind === 'login' ? effectiveMode.initialMode : 'login';
 
   return (
-    <CustomerStorefront
-      initialTab={storefrontTab}
-      onTabChange={(tab) => {
-        const nextPath =
-          tab === 'tracking'
-            ? '/siparis-takip'
-            : tab === 'account'
-              ? '/hesabim'
-              : '/magaza';
-        navigateToPath({ kind: 'storefront', tab }, nextPath);
+    <AdminLoginView
+      initialMode={initialLoginMode}
+      onLoginSuccess={(loggedInRole) => {
+        if (loggedInRole === 'admin') {
+          const target = postLoginSection || 'dashboard';
+          navigateToPath({ kind: 'admin', section: target }, ROUTES[target].path);
+        } else {
+          navigateToPath({ kind: 'customer' }, PUBLIC_ROUTES.customer.path);
+        }
       }}
-      onNavigateLogin={(initialMode = 'login') =>
-        navigateToPath(
-          { kind: 'login', initialMode },
-          initialMode === 'register' ? '/uye-ol' : '/'
-        )
-      }
-      onNavigateAdminPanel={() =>
-        navigateToPath({ kind: 'admin', section: 'dashboard' }, ROUTES.dashboard.path)
-      }
     />
   );
 }

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { createInitialSeedData } from '../src/data/seedData.ts';
+import { createEmptyStoreData } from '../src/data/seedData.ts';
 import {
   AUTHORIZED_ADMIN_USERNAME,
   hashPasswordScrypt,
@@ -8,7 +8,9 @@ import {
   verifyScryptHash,
 } from './auth.ts';
 import type {
+  AdminMemberInfo,
   ButikosStoreData,
+  CancelledMemberInfo,
   Customer,
   CustomerOrderSummary,
   MemberAccount,
@@ -18,6 +20,7 @@ import type {
   PaymentStatus,
   Product,
   ProductCostBreakdown,
+  PublicProduct,
   ReturnRequest,
   ReturnStatus,
 } from '../src/types/butikos.ts';
@@ -34,12 +37,17 @@ function getMembersFilePath(): string {
   return path.join(getDataDir(), 'members.json');
 }
 
+function getCancelledMembersFilePath(): string {
+  return path.join(getDataDir(), 'cancelled-members.json');
+}
+
 function generateServerId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
 let memoryStore: ButikosStoreData | null = null;
 let memoryMembers: MemberAccount[] | null = null;
+let memoryCancelledMembers: CancelledMemberInfo[] | null = null;
 
 function loadStore(): ButikosStoreData {
   if (memoryStore) return memoryStore;
@@ -65,7 +73,7 @@ function loadStore(): ButikosStoreData {
     }
   }
 
-  memoryStore = createInitialSeedData();
+  memoryStore = createEmptyStoreData();
   saveStore(memoryStore);
   return memoryStore;
 }
@@ -112,6 +120,44 @@ function saveMembers(members: MemberAccount[]): void {
     const dir = getDataDir();
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(getMembersFilePath(), JSON.stringify(members, null, 2), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+  } catch {
+    // ignore read-only error
+  }
+}
+
+function loadCancelledMembers(): CancelledMemberInfo[] {
+  if (memoryCancelledMembers) return memoryCancelledMembers;
+
+  if (isWritableEnv()) {
+    try {
+      const filePath = getCancelledMembersFilePath();
+      if (fs.existsSync(filePath)) {
+        const raw = fs.readFileSync(filePath, 'utf8');
+        const parsed = JSON.parse(raw) as CancelledMemberInfo[];
+        if (Array.isArray(parsed)) {
+          memoryCancelledMembers = parsed;
+          return memoryCancelledMembers;
+        }
+      }
+    } catch {
+      // ignore parse failure
+    }
+  }
+
+  memoryCancelledMembers = [];
+  return memoryCancelledMembers;
+}
+
+function saveCancelledMembers(records: CancelledMemberInfo[]): void {
+  memoryCancelledMembers = records;
+  if (!isWritableEnv()) return;
+  try {
+    const dir = getDataDir();
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(getCancelledMembersFilePath(), JSON.stringify(records, null, 2), {
       encoding: 'utf8',
       mode: 0o600,
     });
@@ -216,6 +262,21 @@ export function registerCustomerMember(input: {
       ...store,
       customers: [existingCustomer, ...store.customers],
     });
+  } else {
+    const updatedCustomer: Customer = {
+      ...existingCustomer,
+      name: fullName || existingCustomer.name,
+      city: input.city?.trim() || existingCustomer.city,
+      instagramHandle:
+        input.instagramHandle?.trim() || existingCustomer.instagramHandle,
+    };
+    existingCustomer = updatedCustomer;
+    saveStore({
+      ...store,
+      customers: store.customers.map((c) =>
+        c.id === updatedCustomer.id ? updatedCustomer : c
+      ),
+    });
   }
 
   const newMember: MemberAccount = {
@@ -308,6 +369,28 @@ export function getCustomerMemberById(memberId: string) {
   };
 }
 
+function toCustomerOrderSummary(o: Order): CustomerOrderSummary {
+  return {
+    id: o.id,
+    orderNo: o.orderNo,
+    status: o.status,
+    paymentStatus: o.paymentStatus,
+    channel: o.channel,
+    totalAmount: o.totalAmount,
+    notes: o.notes,
+    createdAt: o.createdAt,
+    items: o.items.map((it) => ({
+      productId: it.productId,
+      variantId: it.variantId,
+      productName: it.productName,
+      size: it.size,
+      color: it.color,
+      quantity: it.quantity,
+      unitPrice: it.unitPrice,
+    })),
+  };
+}
+
 export function getOrdersForMember(memberId: string): CustomerOrderSummary[] {
   const members = loadMembers();
   const member = members.find((m) => m.id === memberId);
@@ -322,35 +405,10 @@ export function getOrdersForMember(memberId: string): CustomerOrderSummary[] {
       const ordPhone = o.customerPhone.replace(/\s+/g, '').replace(/\D/g, '');
       return Boolean(normMemberPhone && ordPhone === normMemberPhone);
     })
-    .map((o) => ({
-      orderNo: o.orderNo,
-      status: o.status,
-      paymentStatus: o.paymentStatus,
-      channel: o.channel,
-      totalAmount: o.totalAmount,
-      createdAt: o.createdAt,
-      items: o.items.map((it) => ({
-        productName: it.productName,
-        size: it.size,
-        color: it.color,
-        quantity: it.quantity,
-        unitPrice: it.unitPrice,
-      })),
-    }));
+    .map(toCustomerOrderSummary);
 }
 
-export function getAdminStore(): ButikosStoreData {
-  return loadStore();
-}
-
-export function resetAdminStore(): ButikosStoreData {
-  const fresh = createInitialSeedData();
-  saveStore(fresh);
-  return fresh;
-}
-
-// Public-safe catalog (strips purchasePrice, costs, criticalThreshold)
-export function getPublicCatalog() {
+export function getCustomerProducts(): PublicProduct[] {
   const store = loadStore();
   return store.products.map((p) => ({
     id: p.id,
@@ -368,94 +426,176 @@ export function getPublicCatalog() {
   }));
 }
 
-export function createPublicCustomerOrder(input: {
-  memberId?: string;
-  customerName: string;
-  customerPhone: string;
-  city?: string;
-  instagramHandle?: string;
-  notes?: string;
-  items: Array<{ productId: string; variantId: string; quantity: number }>;
-}):
+export function updateCustomerProfile(
+  memberId: string,
+  input: {
+    fullName: string;
+    phone: string;
+    city?: string;
+    instagramHandle?: string;
+  }
+):
   | {
       ok: true;
-      order: {
-        orderNo: string;
-        totalAmount: number;
-        status: OrderStatus;
-        createdAt: string;
+      member: {
+        id: string;
+        username: string;
+        fullName: string;
+        phone: string;
+        city?: string;
+        instagramHandle?: string;
       };
     }
   | { ok: false; status: number; error: string } {
-  const name = input.customerName?.trim();
-  const phone = input.customerPhone?.trim();
-  if (!name || !phone || !Array.isArray(input.items) || input.items.length === 0) {
+  const fullName = input.fullName?.trim();
+  const phone = input.phone?.trim();
+  const city = input.city?.trim() || undefined;
+  const instagramHandle = input.instagramHandle?.trim() || undefined;
+
+  if (!fullName || fullName.length < 2) {
+    return { ok: false, status: 400, error: 'Lütfen ad soyad bilginizi girin.' };
+  }
+  const phoneDigits = phone.replace(/\D/g, '');
+  if (phoneDigits.length < 10) {
     return {
       ok: false,
       status: 400,
-      error: 'Ad soyad, telefon numarası ve en az bir ürün seçimi zorunludur.',
+      error: 'Lütfen geçerli bir telefon numarası girin (ör. 05XX XXX XX XX).',
     };
   }
 
-  const store = loadStore();
-  const builtItems: OrderItem[] = [];
+  const members = loadMembers();
+  const target = members.find((m) => m.id === memberId);
+  if (!target) {
+    return { ok: false, status: 404, error: 'Üye hesabı bulunamadı.' };
+  }
 
-  for (const reqItem of input.items) {
-    const qty = Math.floor(Number(reqItem.quantity) || 0);
-    if (qty <= 0 || qty > 50) {
-      return { ok: false, status: 400, error: 'Geçersiz ürün adedi.' };
+  const updatedMember: MemberAccount = {
+    ...target,
+    fullName,
+    phone,
+    city,
+    instagramHandle,
+  };
+  saveMembers(members.map((m) => (m.id === memberId ? updatedMember : m)));
+
+  const store = loadStore();
+  const nextCustomers = store.customers.map((c) =>
+    c.id === target.customerId
+      ? { ...c, name: fullName, phone, city, instagramHandle }
+      : c
+  );
+  saveStore({ ...store, customers: nextCustomers });
+
+  return {
+    ok: true,
+    member: {
+      id: updatedMember.id,
+      username: updatedMember.username,
+      fullName: updatedMember.fullName,
+      phone: updatedMember.phone,
+      city: updatedMember.city,
+      instagramHandle: updatedMember.instagramHandle,
+    },
+  };
+}
+
+export function createCustomerOrder(
+  memberId: string,
+  input: {
+    items: Array<{ productId: string; variantId: string; quantity: number }>;
+    paymentMethod?: 'Kapıda Ödeme' | 'Havale / EFT';
+    notes?: string;
+  }
+):
+  | { ok: true; order: CustomerOrderSummary }
+  | { ok: false; status: number; error: string } {
+  const members = loadMembers();
+  const member = members.find((m) => m.id === memberId);
+  if (!member) {
+    return { ok: false, status: 401, error: 'Aktif üye oturumu bulunamadı.' };
+  }
+
+  if (!Array.isArray(input.items) || input.items.length === 0 || input.items.length > 25) {
+    return { ok: false, status: 400, error: 'Sipariş oluşturmak için en az bir ürün seçin.' };
+  }
+
+  const store = loadStore();
+
+  // Merge duplicate (productId, variantId) lines and validate integer quantities
+  const mergedQty = new Map<string, { productId: string; variantId: string; quantity: number }>();
+  for (const row of input.items) {
+    const productId = String(row?.productId ?? '').trim();
+    const variantId = String(row?.variantId ?? '').trim();
+    const qty = Math.floor(Number(row?.quantity));
+    if (!productId || !variantId || !Number.isFinite(qty) || qty < 1 || qty > 50) {
+      return { ok: false, status: 400, error: 'Geçersiz ürün veya adet bilgisi.' };
     }
+    const key = `${productId}::${variantId}`;
+    const existing = mergedQty.get(key);
+    if (existing) {
+      existing.quantity += qty;
+    } else {
+      mergedQty.set(key, { productId, variantId, quantity: qty });
+    }
+  }
+
+  const orderItems: OrderItem[] = [];
+  for (const reqItem of mergedQty.values()) {
     const product = store.products.find((p) => p.id === reqItem.productId);
     if (!product) {
-      return { ok: false, status: 404, error: 'Seçilen ürün bulunamadı.' };
+      return { ok: false, status: 404, error: 'Seçilen ürünlerden biri artık mevcut değil.' };
     }
     const variant = product.variants.find((v) => v.id === reqItem.variantId);
     if (!variant) {
-      return { ok: false, status: 404, error: 'Seçilen beden/renk bulunamadı.' };
+      return { ok: false, status: 404, error: `${product.name} için seçilen varyant bulunamadı.` };
     }
-    if (variant.stock < qty) {
+    if (variant.stock < reqItem.quantity) {
       return {
         ok: false,
-        status: 409,
-        error: `${product.name} (${variant.size} · ${variant.color}) için yeterli stok yok.`,
+        status: 400,
+        error: `${product.name} (${variant.size} · ${variant.color}) için yeterli stok yok. Mevcut stok: ${variant.stock} adet.`,
       };
     }
 
-    const extraCost =
-      product.costs.shippingCost +
-      product.costs.packagingCost +
-      product.costs.commissionCost +
-      product.costs.adCost +
-      product.costs.otherCost;
+    const unitExtraCosts =
+      (product.costs.shippingCost || 0) +
+      (product.costs.packagingCost || 0) +
+      (product.costs.commissionCost || 0) +
+      (product.costs.adCost || 0) +
+      (product.costs.otherCost || 0);
 
-    builtItems.push({
+    orderItems.push({
       productId: product.id,
       productName: product.name,
       variantId: variant.id,
       size: variant.size,
       color: variant.color,
-      quantity: qty,
+      quantity: reqItem.quantity,
       unitPrice: product.salePrice,
       unitPurchaseCost: product.purchasePrice,
-      unitExtraCosts: extraCost,
+      unitExtraCosts,
     });
   }
 
-  const normPhone = phone.replace(/\s+/g, '');
-  let customer = store.customers.find(
-    (c) => c.phone.replace(/\s+/g, '') === normPhone
+  const totalAmount = orderItems.reduce(
+    (sum, item) => sum + item.unitPrice * item.quantity,
+    0
   );
+
+  // Ensure Customer record exists in store.customers
+  let customerRecord = store.customers.find((c) => c.id === member.customerId);
   let nextCustomers = store.customers;
-  if (!customer) {
-    customer = {
-      id: generateServerId('cus'),
-      name,
-      phone,
-      instagramHandle: input.instagramHandle?.trim() || undefined,
-      city: input.city?.trim() || undefined,
-      createdAt: new Date().toISOString(),
+  if (!customerRecord) {
+    customerRecord = {
+      id: member.customerId || generateServerId('cus'),
+      name: member.fullName,
+      phone: member.phone,
+      city: member.city,
+      instagramHandle: member.instagramHandle,
+      createdAt: member.createdAt,
     };
-    nextCustomers = [customer, ...store.customers];
+    nextCustomers = [customerRecord, ...store.customers];
   }
 
   const maxNum = store.orders.reduce((max, o) => {
@@ -463,38 +603,38 @@ export function createPublicCustomerOrder(input: {
     return match ? Math.max(max, Number(match[1])) : max;
   }, 1000);
 
-  const totalAmount = builtItems.reduce(
-    (sum, it) => sum + it.unitPrice * it.quantity,
-    0
-  );
+  const paymentStatus: PaymentStatus =
+    input.paymentMethod === 'Havale / EFT' ? 'Bekliyor' : 'Kapıda Ödeme';
+
+  const cleanNotes = input.notes?.trim().slice(0, 400) || undefined;
 
   const newOrder: Order = {
     id: generateServerId('ord'),
     orderNo: `B360-${maxNum + 1}`,
-    customerId: customer.id,
-    memberId: input.memberId,
-    customerName: customer.name,
-    customerPhone: customer.phone,
+    customerId: customerRecord.id,
+    memberId: member.id,
+    customerName: member.fullName,
+    customerPhone: member.phone,
     channel: 'Web Sitesi',
     status: 'Hazırlanıyor',
-    paymentStatus: 'Kapıda Ödeme',
-    items: builtItems,
+    paymentStatus,
+    items: orderItems,
     shippingFeeCharged: 0,
     discountAmount: 0,
     totalAmount,
-    notes: input.notes?.trim() || undefined,
+    notes: cleanNotes,
     createdAt: new Date().toISOString(),
   };
 
   const nextProducts = store.products.map((p) => {
-    const matching = builtItems.filter((i) => i.productId === p.id);
-    if (matching.length === 0) return p;
+    const matched = orderItems.filter((it) => it.productId === p.id);
+    if (matched.length === 0) return p;
     return {
       ...p,
       variants: p.variants.map((v) => {
-        const qty = matching
-          .filter((i) => i.variantId === v.id)
-          .reduce((s, i) => s + i.quantity, 0);
+        const qty = matched
+          .filter((it) => it.variantId === v.id)
+          .reduce((s, it) => s + it.quantity, 0);
         return qty > 0 ? { ...v, stock: Math.max(0, v.stock - qty) } : v;
       }),
     };
@@ -507,14 +647,167 @@ export function createPublicCustomerOrder(input: {
     orders: [newOrder, ...store.orders],
   });
 
+  return { ok: true, order: toCustomerOrderSummary(newOrder) };
+}
+
+export function createCustomerReturn(
+  memberId: string,
+  input: {
+    orderId: string;
+    productId: string;
+    variantId: string;
+    quantity: number;
+    reason: string;
+  }
+): { ok: true; returnNo: string } | { ok: false; status: number; error: string } {
+  const members = loadMembers();
+  const member = members.find((m) => m.id === memberId);
+  if (!member) {
+    return { ok: false, status: 401, error: 'Aktif üye oturumu bulunamadı.' };
+  }
+
+  const reason = input.reason?.trim().slice(0, 300);
+  if (!reason || reason.length < 3) {
+    return { ok: false, status: 400, error: 'Lütfen iade nedeninizi kısaca belirtin.' };
+  }
+
+  const store = loadStore();
+  const normMemberPhone = member.phone.replace(/\s+/g, '').replace(/\D/g, '');
+  const order = store.orders.find((o) => {
+    if (o.id !== input.orderId) return false;
+    if (o.memberId === member.id) return true;
+    const ordPhone = o.customerPhone.replace(/\s+/g, '').replace(/\D/g, '');
+    return Boolean(normMemberPhone && ordPhone === normMemberPhone);
+  });
+
+  if (!order) {
+    return { ok: false, status: 404, error: 'Size ait böyle bir sipariş bulunamadı.' };
+  }
+  if (order.status === 'İptal Edildi') {
+    return { ok: false, status: 400, error: 'İptal edilmiş siparişler için iade talebi açılamaz.' };
+  }
+
+  const orderItem = order.items.find(
+    (it) => it.productId === input.productId && it.variantId === input.variantId
+  );
+  if (!orderItem) {
+    return { ok: false, status: 404, error: 'Siparişte seçilen ürün bulunamadı.' };
+  }
+
+  const qty = Math.floor(Number(input.quantity));
+  if (!Number.isFinite(qty) || qty < 1) {
+    return { ok: false, status: 400, error: 'Geçersiz iade adedi.' };
+  }
+
+  const alreadyRequestedQty = store.returns
+    .filter(
+      (r) =>
+        r.orderId === order.id &&
+        r.productId === orderItem.productId &&
+        r.variantId === orderItem.variantId &&
+        r.status !== 'Reddedildi'
+    )
+    .reduce((sum, r) => sum + r.quantity, 0);
+
+  if (alreadyRequestedQty + qty > orderItem.quantity) {
+    return {
+      ok: false,
+      status: 400,
+      error: `Bu ürün için talep edilebilecek maksimum iade adedi aşıldı (Sipariş: ${orderItem.quantity} adet).`,
+    };
+  }
+
+  const maxNum = store.returns.reduce((max, r) => {
+    const match = r.returnNo.match(/(\d+)$/);
+    return match ? Math.max(max, Number(match[1])) : max;
+  }, 300);
+
+  const newReturn: ReturnRequest = {
+    id: generateServerId('ret'),
+    returnNo: `IAD-${maxNum + 1}`,
+    orderId: order.id,
+    orderNo: order.orderNo,
+    customerId: order.customerId,
+    customerName: member.fullName,
+    productId: orderItem.productId,
+    productName: orderItem.productName,
+    variantId: orderItem.variantId,
+    variantLabel: `${orderItem.size} · ${orderItem.color}`,
+    quantity: qty,
+    reason,
+    refundAmount: orderItem.unitPrice * qty,
+    status: 'Talep Alındı',
+    restocked: false,
+    createdAt: new Date().toISOString(),
+  };
+
+  saveStore({
+    ...store,
+    returns: [newReturn, ...store.returns],
+  });
+
+  return { ok: true, returnNo: newReturn.returnNo };
+}
+
+function getSafeAdminMembers(): AdminMemberInfo[] {
+  return loadMembers().map((m) => ({
+    id: m.id,
+    username: m.username,
+    fullName: m.fullName,
+    phone: m.phone,
+    city: m.city,
+    instagramHandle: m.instagramHandle,
+    customerId: m.customerId,
+    createdAt: m.createdAt,
+  }));
+}
+
+function withMembers(store: ButikosStoreData): ButikosStoreData {
+  return {
+    ...store,
+    members: getSafeAdminMembers(),
+    cancelledMembers: loadCancelledMembers(),
+  };
+}
+
+export function getAdminStore(): ButikosStoreData {
+  return withMembers(loadStore());
+}
+
+export function terminateCustomerMember(
+  memberId: string,
+  reason?: string
+): { ok: true; store: ButikosStoreData } | { ok: false; status: number; error: string } {
+  const members = loadMembers();
+  const target = members.find((m) => m.id === memberId);
+  if (!target) {
+    return {
+      ok: false,
+      status: 404,
+      error: 'Sonlandırılacak aktif üye kaydı bulunamadı.',
+    };
+  }
+
+  const trimmedReason = reason?.trim().slice(0, 300) || undefined;
+  const cancelledRecord: CancelledMemberInfo = {
+    id: target.id,
+    username: target.username,
+    fullName: target.fullName,
+    phone: target.phone,
+    city: target.city,
+    instagramHandle: target.instagramHandle,
+    customerId: target.customerId,
+    registeredAt: target.createdAt,
+    cancelledAt: new Date().toISOString(),
+    reason: trimmedReason,
+  };
+
+  saveMembers(members.filter((m) => m.id !== memberId));
+  saveCancelledMembers([cancelledRecord, ...loadCancelledMembers()]);
+
   return {
     ok: true,
-    order: {
-      orderNo: newOrder.orderNo,
-      totalAmount: newOrder.totalAmount,
-      status: newOrder.status,
-      createdAt: newOrder.createdAt,
-    },
+    store: withMembers(loadStore()),
   };
 }
 
@@ -534,21 +827,7 @@ export function trackPublicOrder(orderNo: string, phone: string) {
 
   if (!found) return null;
 
-  return {
-    orderNo: found.orderNo,
-    status: found.status,
-    paymentStatus: found.paymentStatus,
-    channel: found.channel,
-    totalAmount: found.totalAmount,
-    createdAt: found.createdAt,
-    items: found.items.map((it) => ({
-      productName: it.productName,
-      size: it.size,
-      color: it.color,
-      quantity: it.quantity,
-      unitPrice: it.unitPrice,
-    })),
-  };
+  return toCustomerOrderSummary(found);
 }
 
 // Admin mutations
@@ -561,7 +840,7 @@ export function addAdminProduct(input: Omit<Product, 'id' | 'createdAt'>): Butik
   };
   const next = { ...store, products: [newProduct, ...store.products] };
   saveStore(next);
-  return next;
+  return withMembers(next);
 }
 
 export function updateAdminProduct(updated: Product): ButikosStoreData {
@@ -571,7 +850,7 @@ export function updateAdminProduct(updated: Product): ButikosStoreData {
     products: store.products.map((p) => (p.id === updated.id ? updated : p)),
   };
   saveStore(next);
-  return next;
+  return withMembers(next);
 }
 
 export function deleteAdminProduct(productId: string): ButikosStoreData {
@@ -581,7 +860,7 @@ export function deleteAdminProduct(productId: string): ButikosStoreData {
     products: store.products.filter((p) => p.id !== productId),
   };
   saveStore(next);
-  return next;
+  return withMembers(next);
 }
 
 export function adjustAdminVariantStock(
@@ -604,7 +883,7 @@ export function adjustAdminVariantStock(
     ),
   };
   saveStore(next);
-  return next;
+  return withMembers(next);
 }
 
 export function updateAdminProductCosts(
@@ -621,7 +900,7 @@ export function updateAdminProductCosts(
     ),
   };
   saveStore(next);
-  return next;
+  return withMembers(next);
 }
 
 export function createAdminOrder(
@@ -698,7 +977,7 @@ export function createAdminOrder(
     orders: [createdOrder, ...store.orders],
   };
   saveStore(next);
-  return { store: next, order: createdOrder };
+  return { store: withMembers(next), order: createdOrder };
 }
 
 export function updateAdminOrderStatus(
@@ -707,7 +986,7 @@ export function updateAdminOrderStatus(
 ): ButikosStoreData {
   const store = loadStore();
   const target = store.orders.find((o) => o.id === orderId);
-  if (!target || target.status === nextStatus) return store;
+  if (!target || target.status === nextStatus) return withMembers(store);
 
   const wasCancelled = target.status === 'İptal Edildi';
   const willBeCancelled = nextStatus === 'İptal Edildi';
@@ -757,7 +1036,7 @@ export function updateAdminOrderStatus(
     ),
   };
   saveStore(next);
-  return next;
+  return withMembers(next);
 }
 
 export function updateAdminOrderPaymentStatus(
@@ -772,7 +1051,7 @@ export function updateAdminOrderPaymentStatus(
     ),
   };
   saveStore(next);
-  return next;
+  return withMembers(next);
 }
 
 export function createAdminReturn(
@@ -816,7 +1095,7 @@ export function createAdminReturn(
     returns: [newReturn, ...store.returns],
   };
   saveStore(next);
-  return next;
+  return withMembers(next);
 }
 
 export function updateAdminReturnStatus(
@@ -826,7 +1105,7 @@ export function updateAdminReturnStatus(
 ): ButikosStoreData {
   const store = loadStore();
   const target = store.returns.find((r) => r.id === returnId);
-  if (!target) return store;
+  if (!target) return withMembers(store);
 
   const isFinalApproved = nextStatus === 'Onaylandı' || nextStatus === 'Tamamlandı';
   let nextProducts = store.products;
@@ -854,7 +1133,7 @@ export function updateAdminReturnStatus(
     ),
   };
   saveStore(next);
-  return next;
+  return withMembers(next);
 }
 
 export function addAdminCustomer(
@@ -868,7 +1147,7 @@ export function addAdminCustomer(
   };
   const next = { ...store, customers: [customer, ...store.customers] };
   saveStore(next);
-  return { store: next, customer };
+  return { store: withMembers(next), customer };
 }
 
 export function updateAdminCustomer(updated: Customer): ButikosStoreData {
@@ -878,5 +1157,5 @@ export function updateAdminCustomer(updated: Customer): ButikosStoreData {
     customers: store.customers.map((c) => (c.id === updated.id ? updated : c)),
   };
   saveStore(next);
-  return next;
+  return withMembers(next);
 }
