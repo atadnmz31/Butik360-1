@@ -204,7 +204,7 @@ export function createInitialSeedData(): ButikosStoreData {
     // Today orders (guaranteed inside today)
     {
       id: 'ord_1018',
-      orderNo: 'BTK-1018',
+      orderNo: 'B360-1018',
       customerId: 'cus_1',
       customerName: 'Selin Yılmaz',
       customerPhone: '0532 418 29 10',
@@ -220,7 +220,7 @@ export function createInitialSeedData(): ButikosStoreData {
     },
     {
       id: 'ord_1017',
-      orderNo: 'BTK-1017',
+      orderNo: 'B360-1017',
       customerId: 'cus_6',
       customerName: 'Buse Şahin',
       customerPhone: '0542 315 88 47',
@@ -235,7 +235,7 @@ export function createInitialSeedData(): ButikosStoreData {
     },
     {
       id: 'ord_1016',
-      orderNo: 'BTK-1016',
+      orderNo: 'B360-1016',
       customerId: 'cus_8',
       customerName: 'Ceren Koç',
       customerPhone: '0530 519 42 78',
@@ -251,7 +251,7 @@ export function createInitialSeedData(): ButikosStoreData {
     // Last 7 days orders
     {
       id: 'ord_1015',
-      orderNo: 'BTK-1015',
+      orderNo: 'B360-1015',
       customerId: 'cus_2',
       customerName: 'Zeynep Kaya',
       customerPhone: '0544 892 14 55',
@@ -266,7 +266,7 @@ export function createInitialSeedData(): ButikosStoreData {
     },
     {
       id: 'ord_1014',
-      orderNo: 'BTK-1014',
+      orderNo: 'B360-1014',
       customerId: 'cus_7',
       customerName: 'İrem Aydın',
       customerPhone: '0536 229 60 11',
@@ -281,7 +281,7 @@ export function createInitialSeedData(): ButikosStoreData {
     },
     {
       id: 'ord_1013',
-      orderNo: 'BTK-1013',
+      orderNo: 'B360-1013',
       customerId: 'cus_3',
       customerName: 'Defne Arslan',
       customerPhone: '0535 771 03 82',
@@ -296,7 +296,7 @@ export function createInitialSeedData(): ButikosStoreData {
     },
     {
       id: 'ord_1012',
-      orderNo: 'BTK-1012',
+      orderNo: 'B360-1012',
       customerId: 'cus_5',
       customerName: 'Ece Çelik',
       customerPhone: '0533 904 71 23',
@@ -312,7 +312,7 @@ export function createInitialSeedData(): ButikosStoreData {
     },
     {
       id: 'ord_1011',
-      orderNo: 'BTK-1011',
+      orderNo: 'B360-1011',
       customerId: 'cus_4',
       customerName: 'Merve Demir',
       customerPhone: '0505 612 44 90',
@@ -328,7 +328,7 @@ export function createInitialSeedData(): ButikosStoreData {
     },
     {
       id: 'ord_1010',
-      orderNo: 'BTK-1010',
+      orderNo: 'B360-1010',
       customerId: 'cus_1',
       customerName: 'Selin Yılmaz',
       customerPhone: '0532 418 29 10',
@@ -344,7 +344,7 @@ export function createInitialSeedData(): ButikosStoreData {
     // Earlier in month (8 to 28 days ago)
     {
       id: 'ord_1009',
-      orderNo: 'BTK-1009',
+      orderNo: 'B360-1009',
       customerId: 'cus_2',
       customerName: 'Zeynep Kaya',
       customerPhone: '0544 892 14 55',
@@ -359,7 +359,7 @@ export function createInitialSeedData(): ButikosStoreData {
     },
     {
       id: 'ord_1008',
-      orderNo: 'BTK-1008',
+      orderNo: 'B360-1008',
       customerId: 'cus_6',
       customerName: 'Buse Şahin',
       customerPhone: '0542 315 88 47',
@@ -374,7 +374,7 @@ export function createInitialSeedData(): ButikosStoreData {
     },
     {
       id: 'ord_1007',
-      orderNo: 'BTK-1007',
+      orderNo: 'B360-1007',
       customerId: 'cus_3',
       customerName: 'Defne Arslan',
       customerPhone: '0535 771 03 82',
@@ -389,7 +389,7 @@ export function createInitialSeedData(): ButikosStoreData {
     },
     {
       id: 'ord_1006',
-      orderNo: 'BTK-1006',
+      orderNo: 'B360-1006',
       customerId: 'cus_4',
       customerName: 'Merve Demir',
       customerPhone: '0505 612 44 90',
@@ -404,7 +404,7 @@ export function createInitialSeedData(): ButikosStoreData {
     },
     {
       id: 'ord_1005',
-      orderNo: 'BTK-1005',
+      orderNo: 'B360-1005',
       customerId: 'cus_5',
       customerName: 'Ece Çelik',
       customerPhone: '0533 904 71 23',
@@ -419,7 +419,7 @@ export function createInitialSeedData(): ButikosStoreData {
     },
     {
       id: 'ord_1004',
-      orderNo: 'BTK-1004',
+      orderNo: 'B360-1004',
       customerId: 'cus_2',
       customerName: 'Zeynep Kaya',
       customerPhone: '0544 892 14 55',
@@ -434,7 +434,7 @@ export function createInitialSeedData(): ButikosStoreData {
     },
     {
       id: 'ord_1003',
-      orderNo: 'BTK-1003',
+      orderNo: 'B360-1003',
       customerId: 'cus_1',
       customerName: 'Selin Yılmaz',
       customerPhone: '0532 418 29 10',
@@ -454,7 +454,7 @@ export function createInitialSeedData(): ButikosStoreData {
       id: 'ret_303',
       returnNo: 'IAD-303',
       orderId: 'ord_1014',
-      orderNo: 'BTK-1014',
+      orderNo: 'B360-1014',
       customerId: 'cus_7',
       customerName: 'İrem Aydın',
       productId: pKeten.id,
@@ -472,7 +472,7 @@ export function createInitialSeedData(): ButikosStoreData {
       id: 'ret_302',
       returnNo: 'IAD-302',
       orderId: 'ord_1008',
-      orderNo: 'BTK-1008',
+      orderNo: 'B360-1008',
       customerId: 'cus_6',
       customerName: 'Buse Şahin',
       productId: pGomlek.id,
@@ -490,7 +490,7 @@ export function createInitialSeedData(): ButikosStoreData {
       id: 'ret_301',
       returnNo: 'IAD-301',
       orderId: 'ord_1005',
-      orderNo: 'BTK-1005',
+      orderNo: 'B360-1005',
       customerId: 'cus_5',
       customerName: 'Ece Çelik',
       productId: pSaten.id,

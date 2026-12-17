@@ -62,7 +62,7 @@ function AdminWorkspace({
   onOpenStorefront: () => void;
   onLogoutSuccess: () => void;
 }) {
-  const { email, logout } = useAuth();
+  const { username, logout } = useAuth();
   const { products, returns, storeLoading, storeError, reloadStore, resetDemoData } =
     useStore();
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
@@ -127,7 +127,7 @@ function AdminWorkspace({
       primaryActionLabel={primaryActionLabel}
       onPrimaryAction={handlePrimaryAction}
       onResetDemo={resetDemoData}
-      adminEmail={email}
+      adminEmail={username}
       onLogout={handleLogout}
       onOpenStorefront={onOpenStorefront}
     >
@@ -207,8 +207,8 @@ function AdminWorkspace({
   );
 }
 
-function ButikosRouter() {
-  const { loading, authenticated } = useAuth();
+function Butik360Router() {
+  const { loading, authenticated, role } = useAuth();
   const [routeMode, setRouteMode] = useState<AppViewMode>(() =>
     typeof window !== 'undefined'
       ? resolveRouteFromPath(window.location.pathname)
@@ -232,23 +232,34 @@ function ButikosRouter() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  // Remember which admin section was requested before redirecting to login
+  // Remember which admin section was requested before redirecting unauthenticated visitors to login
   useEffect(() => {
-    if (!loading && !authenticated && routeMode.kind === 'admin') {
+    if (!loading && (!authenticated || role !== 'admin') && routeMode.kind === 'admin') {
       setPostLoginSection(routeMode.section);
     }
-  }, [loading, authenticated, routeMode]);
+  }, [loading, authenticated, role, routeMode]);
 
-  // Effective view enforces strict admin authentication on direct URL access
+  // Strict role enforcement on routes:
+  // - Admin routes require authenticated === true && role === 'admin'
+  // - Logged-in customers attempting to open /yonetici directly are returned to storefront
+  // - Unauthenticated visitors attempting /yonetici see the unified login view
   const effectiveMode: AppViewMode = useMemo(() => {
-    if (routeMode.kind === 'admin' && !authenticated) {
-      return { kind: 'login' };
+    if (routeMode.kind === 'admin') {
+      if (!authenticated) {
+        return { kind: 'login', initialMode: 'login' };
+      }
+      if (role !== 'admin') {
+        return { kind: 'storefront', tab: 'catalog' };
+      }
     }
     if (routeMode.kind === 'login' && authenticated) {
-      return { kind: 'admin', section: postLoginSection };
+      if (role === 'admin') {
+        return { kind: 'admin', section: postLoginSection };
+      }
+      return { kind: 'storefront', tab: 'catalog' };
     }
     return routeMode;
-  }, [routeMode, authenticated, postLoginSection]);
+  }, [routeMode, authenticated, role, postLoginSection]);
 
   // Sync per-route SEO title, description, OG tags, and canonical URL
   useEffect(() => {
@@ -298,18 +309,23 @@ function ButikosRouter() {
   if (effectiveMode.kind === 'login') {
     return (
       <AdminLoginView
+        initialMode={effectiveMode.initialMode}
         onBackToStorefront={() =>
           navigateToPath({ kind: 'storefront', tab: 'catalog' }, '/')
         }
-        onLoginSuccess={() => {
-          const target = postLoginSection || 'dashboard';
-          navigateToPath({ kind: 'admin', section: target }, ROUTES[target].path);
+        onLoginSuccess={(loggedInRole) => {
+          if (loggedInRole === 'admin') {
+            const target = postLoginSection || 'dashboard';
+            navigateToPath({ kind: 'admin', section: target }, ROUTES[target].path);
+          } else {
+            navigateToPath({ kind: 'storefront', tab: 'catalog' }, '/');
+          }
         }}
       />
     );
   }
 
-  if (effectiveMode.kind === 'admin' && authenticated) {
+  if (effectiveMode.kind === 'admin' && authenticated && role === 'admin') {
     return (
       <StoreProvider>
         <AdminWorkspace
@@ -322,7 +338,7 @@ function ButikosRouter() {
           }
           onLogoutSuccess={() => {
             setPostLoginSection('dashboard');
-            navigateToPath({ kind: 'login' }, PUBLIC_ROUTES.login.path);
+            navigateToPath({ kind: 'login', initialMode: 'login' }, PUBLIC_ROUTES.login.path);
           }}
         />
       </StoreProvider>
@@ -335,14 +351,23 @@ function ButikosRouter() {
   return (
     <CustomerStorefront
       initialTab={storefrontTab}
-      onTabChange={(tab) =>
+      onTabChange={(tab) => {
+        const nextPath =
+          tab === 'tracking'
+            ? '/siparis-takip'
+            : tab === 'account'
+              ? '/hesabim'
+              : '/';
+        navigateToPath({ kind: 'storefront', tab }, nextPath);
+      }}
+      onNavigateLogin={(initialMode = 'login') =>
         navigateToPath(
-          { kind: 'storefront', tab },
-          tab === 'tracking' ? '/siparis-takip' : '/'
+          { kind: 'login', initialMode },
+          initialMode === 'register' ? '/uye-ol' : '/giris'
         )
       }
-      onNavigateAdminLogin={() =>
-        navigateToPath({ kind: 'login' }, PUBLIC_ROUTES.login.path)
+      onNavigateAdminPanel={() =>
+        navigateToPath({ kind: 'admin', section: 'dashboard' }, ROUTES.dashboard.path)
       }
     />
   );
@@ -351,7 +376,7 @@ function ButikosRouter() {
 export default function App() {
   return (
     <AuthProvider>
-      <ButikosRouter />
+      <Butik360Router />
     </AuthProvider>
   );
 }

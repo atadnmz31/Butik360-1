@@ -67,6 +67,7 @@ export interface Order {
   id: string;
   orderNo: string;
   customerId: string;
+  memberId?: string;
   customerName: string;
   customerPhone: string;
   channel: SalesChannel;
@@ -109,6 +110,18 @@ export interface Customer {
   createdAt: string;
 }
 
+export interface MemberAccount {
+  id: string;
+  username: string;
+  fullName: string;
+  phone: string;
+  city?: string;
+  instagramHandle?: string;
+  passwordHash: string;
+  customerId: string;
+  createdAt: string;
+}
+
 export interface ButikosStoreData {
   products: Product[];
   orders: Order[];
@@ -133,10 +146,33 @@ export interface PublicProduct {
   variants: PublicProductVariant[];
 }
 
+export interface CustomerOrderSummary {
+  orderNo: string;
+  status: string;
+  paymentStatus: string;
+  channel: string;
+  totalAmount: number;
+  createdAt: string;
+  items: Array<{
+    productName: string;
+    size: string;
+    color: string;
+    quantity: number;
+    unitPrice: number;
+  }>;
+}
+
+export type UserRole = 'admin' | 'customer';
+
 export interface AuthStatus {
   loading: boolean;
   authenticated: boolean;
-  email?: string;
+  role?: UserRole;
+  username?: string;
+  fullName?: string;
+  phone?: string;
+  city?: string;
+  instagramHandle?: string;
   setupRequired: boolean;
   envMissing: boolean;
 }

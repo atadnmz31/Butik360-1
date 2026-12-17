@@ -1,10 +1,25 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { AuthStatus } from '../types/butikos';
+import { AuthStatus, UserRole } from '../types/butikos';
+
+interface RegisterInput {
+  fullName: string;
+  phone: string;
+  username: string;
+  password: string;
+  city?: string;
+  instagramHandle?: string;
+}
 
 interface AuthContextValue extends AuthStatus {
-  login: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  login: (
+    username: string,
+    password: string
+  ) => Promise<{ ok: boolean; role?: UserRole; error?: string }>;
+  register: (
+    input: RegisterInput
+  ) => Promise<{ ok: boolean; role?: UserRole; error?: string }>;
   setupFirstRun: (
-    email: string,
+    username: string,
     password: string
   ) => Promise<{ ok: boolean; error?: string }>;
   logout: () => Promise<void>;
@@ -39,14 +54,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       const json = (await res.json()) as {
         authenticated?: boolean;
-        email?: string;
+        role?: UserRole;
+        username?: string;
+        fullName?: string;
+        phone?: string;
+        city?: string;
+        instagramHandle?: string;
         setupRequired?: boolean;
         envMissing?: boolean;
       };
       setStatus({
         loading: false,
         authenticated: Boolean(json.authenticated),
-        email: json.email,
+        role: json.role,
+        username: json.username,
+        fullName: json.fullName,
+        phone: json.phone,
+        city: json.city,
+        instagramHandle: json.instagramHandle,
         setupRequired: Boolean(json.setupRequired),
         envMissing: Boolean(json.envMissing),
       });
@@ -64,55 +89,112 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     void refreshStatus();
   }, [refreshStatus]);
 
-  const login = useCallback(async (email: string, password: string) => {
+  const login = useCallback(async (username: string, password: string) => {
     try {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
         credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          'X-Requested-With': 'ButikOS',
+          'X-Requested-With': 'Butik360',
         },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ username, password }),
       });
       const json = (await res.json()) as {
         authenticated?: boolean;
-        email?: string;
+        role?: UserRole;
+        username?: string;
+        fullName?: string;
+        phone?: string;
+        city?: string;
+        instagramHandle?: string;
         error?: string;
       };
-      if (!res.ok || !json.authenticated) {
+      if (!res.ok || !json.authenticated || !json.role) {
         return {
           ok: false,
           error: json.error || 'Giriş başarısız. Lütfen bilgilerinizi kontrol edin.',
         };
       }
-      setStatus({
+      setStatus((prev) => ({
+        ...prev,
         loading: false,
         authenticated: true,
-        email: json.email,
-        setupRequired: false,
-        envMissing: false,
-      });
-      return { ok: true };
+        role: json.role,
+        username: json.username,
+        fullName: json.fullName,
+        phone: json.phone,
+        city: json.city,
+        instagramHandle: json.instagramHandle,
+        setupRequired: json.role === 'admin' ? false : prev.setupRequired,
+        envMissing: json.role === 'admin' ? false : prev.envMissing,
+      }));
+      return { ok: true, role: json.role };
     } catch {
       return { ok: false, error: 'Sunucuya bağlanılamadı. Lütfen tekrar deneyin.' };
     }
   }, []);
 
-  const setupFirstRun = useCallback(async (email: string, password: string) => {
+  const register = useCallback(async (input: RegisterInput) => {
+    try {
+      const res = await fetch('/api/auth/register', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'Butik360',
+        },
+        body: JSON.stringify(input),
+      });
+      const json = (await res.json()) as {
+        authenticated?: boolean;
+        role?: UserRole;
+        username?: string;
+        fullName?: string;
+        phone?: string;
+        city?: string;
+        instagramHandle?: string;
+        error?: string;
+      };
+      if (!res.ok || !json.authenticated) {
+        return {
+          ok: false,
+          error: json.error || 'Üyelik oluşturulamadı.',
+        };
+      }
+      setStatus((prev) => ({
+        ...prev,
+        loading: false,
+        authenticated: true,
+        role: 'customer',
+        username: json.username,
+        fullName: json.fullName,
+        phone: json.phone,
+        city: json.city,
+        instagramHandle: json.instagramHandle,
+      }));
+      return { ok: true, role: 'customer' as UserRole };
+    } catch {
+      return { ok: false, error: 'Sunucuya bağlanılamadı. Lütfen tekrar deneyin.' };
+    }
+  }, []);
+
+  const setupFirstRun = useCallback(async (username: string, password: string) => {
     try {
       const res = await fetch('/api/auth/setup', {
         method: 'POST',
         credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          'X-Requested-With': 'ButikOS',
+          'X-Requested-With': 'Butik360',
         },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ username, password }),
       });
       const json = (await res.json()) as {
         authenticated?: boolean;
-        email?: string;
+        role?: UserRole;
+        username?: string;
+        fullName?: string;
         error?: string;
       };
       if (!res.ok || !json.authenticated) {
@@ -124,7 +206,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setStatus({
         loading: false,
         authenticated: true,
-        email: json.email,
+        role: 'admin',
+        username: json.username,
+        fullName: json.fullName,
         setupRequired: false,
         envMissing: false,
       });
@@ -140,7 +224,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         method: 'POST',
         credentials: 'include',
         headers: {
-          'X-Requested-With': 'ButikOS',
+          'X-Requested-With': 'Butik360',
         },
       });
     } catch {
@@ -150,7 +234,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       ...prev,
       loading: false,
       authenticated: false,
-      email: undefined,
+      role: undefined,
+      username: undefined,
+      fullName: undefined,
+      phone: undefined,
+      city: undefined,
+      instagramHandle: undefined,
     }));
   }, []);
 
@@ -159,6 +248,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       value={{
         ...status,
         login,
+        register,
         setupFirstRun,
         logout,
         refreshStatus,

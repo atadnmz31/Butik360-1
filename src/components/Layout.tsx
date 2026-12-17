@@ -112,7 +112,7 @@ export function Layout({
             />
           </svg>
           <span className="font-display text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0">
-            BUTIKOS
+            BUTIK360
           </span>
         </button>
 
@@ -175,7 +175,7 @@ export function Layout({
         <div className="px-2 pb-1">
           <div className="text-sm font-medium text-white truncate">Atölye Moda Butik</div>
           <div className="text-xs text-slate-400 truncate mt-0.5">
-            {adminEmail || 'Yönetici Oturumu'}
+            {adminEmail ? `@${adminEmail} · Yönetici` : 'Yönetici Oturumu'}
           </div>
         </div>
 
@@ -279,7 +279,7 @@ export function Layout({
 
             <div className="flex items-center gap-2 text-sm min-w-0">
               <span className="font-display font-semibold text-slate-400 whitespace-nowrap shrink-0 hidden sm:inline">
-                BUTIKOS
+                BUTIK360
               </span>
               <span className="text-slate-300 hidden sm:inline" aria-hidden="true">
                 /

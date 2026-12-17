@@ -11,7 +11,7 @@
   "rewrites": [
     {
       "source": "/api/(.*)",
-      "destination": "/api/index?__butikos_path=$1"
+      "destination": "/api/index?__butik360_path=$1"
     },
     {
       "source": "/((?!api(?:/|$)).*)",

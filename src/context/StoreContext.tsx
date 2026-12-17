@@ -54,13 +54,13 @@ interface StoreContextValue extends ButikosStoreData {
 const StoreContext = createContext<StoreContextValue | null>(null);
 
 export function StoreProvider({ children }: { children: React.ReactNode }) {
-  const { authenticated, refreshStatus } = useAuth();
+  const { authenticated, role, refreshStatus } = useAuth();
   const [data, setData] = useState<ButikosStoreData>(EMPTY_STORE);
   const [storeLoading, setStoreLoading] = useState(false);
   const [storeError, setStoreError] = useState<string | null>(null);
 
   const fetchAdminStore = useCallback(async () => {
-    if (!authenticated) {
+    if (!authenticated || role !== 'admin') {
       setData(EMPTY_STORE);
       setStoreLoading(false);
       setStoreError(null);
@@ -91,7 +91,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setStoreLoading(false);
     }
-  }, [authenticated, refreshStatus]);
+  }, [authenticated, role, refreshStatus]);
 
   useEffect(() => {
     void fetchAdminStore();
@@ -109,7 +109,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
-            'X-Requested-With': 'ButikOS',
+            'X-Requested-With': 'Butik360',
           },
           body: body !== undefined ? JSON.stringify(body) : undefined,
         });

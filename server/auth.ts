@@ -2,22 +2,26 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const AUTHORIZED_ADMIN_EMAIL = 'ata-dnmz06@hotmail.com';
-export const SESSION_COOKIE_NAME = 'butikos_admin_session';
+export const AUTHORIZED_ADMIN_USERNAME = (
+  process.env.ADMIN_USERNAME?.trim().toLowerCase() || 'atadnmz'
+);
+export const SESSION_COOKIE_NAME = 'butik360_session';
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 hours
 
 // In-memory fallback secret when SESSION_SECRET env var is not configured
 const RUNTIME_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
 
 interface StoredAdminCredential {
-  email: string;
+  username: string;
   passwordHash: string;
   createdAt: string;
 }
 
-interface SessionPayload {
+export interface SessionPayload {
   sub: string;
-  role: 'admin';
+  role: 'admin' | 'customer';
+  memberId?: string;
+  fullName?: string;
   jti: string;
   iat: number;
   exp: number;
@@ -27,14 +31,14 @@ const revokedTokenIds = new Set<string>();
 const rateLimitMap = new Map<string, { failures: number; resetAt: number }>();
 
 function getDataDir(): string {
-  return path.resolve(process.cwd(), '.butikos-data');
+  return path.resolve(process.cwd(), '.butik360-data');
 }
 
 function getCredentialFilePath(): string {
   return path.join(getDataDir(), 'admin-auth.json');
 }
 
-function isWritableEnv(): boolean {
+export function isWritableEnv(): boolean {
   // Serverless runtimes (Vercel, Netlify, AWS Lambda) have read-only project root
   if (
     process.env.VERCEL === '1' ||
@@ -87,7 +91,7 @@ function readStoredCredential(): StoredAdminCredential | null {
     const raw = fs.readFileSync(filePath, 'utf8');
     const parsed = JSON.parse(raw) as Partial<StoredAdminCredential>;
     if (
-      parsed.email === AUTHORIZED_ADMIN_EMAIL &&
+      parsed.username === AUTHORIZED_ADMIN_USERNAME &&
       typeof parsed.passwordHash === 'string' &&
       parsed.passwordHash.startsWith('scrypt$')
     ) {
@@ -105,7 +109,7 @@ function writeStoredCredential(passwordHash: string): boolean {
     const dir = getDataDir();
     fs.mkdirSync(dir, { recursive: true });
     const payload: StoredAdminCredential = {
-      email: AUTHORIZED_ADMIN_EMAIL,
+      username: AUTHORIZED_ADMIN_USERNAME,
       passwordHash,
       createdAt: new Date().toISOString(),
     };
@@ -149,22 +153,22 @@ export function getAuthConfigurationState(): {
   };
 }
 
-export function verifyAdminCredentials(email: string, password: string): {
+export function verifyAdminCredentials(username: string, password: string): {
   ok: boolean;
   status: number;
   error?: string;
 } {
-  const normalizedEmail = email.trim().toLowerCase();
-  if (normalizedEmail !== AUTHORIZED_ADMIN_EMAIL) {
+  const normalizedUsername = username.trim().toLowerCase();
+  if (normalizedUsername !== AUTHORIZED_ADMIN_USERNAME) {
     return {
       ok: false,
       status: 403,
-      error: 'Bu e-posta adresi yönetici paneline erişim yetkisine sahip değildir.',
+      error: 'Bu kullanıcı adı yönetici yetkisine sahip değildir.',
     };
   }
 
   if (!password) {
-    return { ok: false, status: 400, error: 'Lütfen şifrenizi girin.' };
+    return { ok: false, status: 400, error: 'Lütfen parolanızı girin.' };
   }
 
   const envHash = process.env.ADMIN_PASSWORD_HASH?.trim();
@@ -174,14 +178,14 @@ export function verifyAdminCredentials(email: string, password: string): {
     if (verifyScryptHash(password, envHash)) {
       return { ok: true, status: 200 };
     }
-    return { ok: false, status: 401, error: 'E-posta veya şifre hatalı.' };
+    return { ok: false, status: 401, error: 'Kullanıcı adı veya parola hatalı.' };
   }
 
   if (envPlain) {
     if (verifyConstantTimePlain(password, envPlain)) {
       return { ok: true, status: 200 };
     }
-    return { ok: false, status: 401, error: 'E-posta veya şifre hatalı.' };
+    return { ok: false, status: 401, error: 'Kullanıcı adı veya parola hatalı.' };
   }
 
   const stored = readStoredCredential();
@@ -190,7 +194,7 @@ export function verifyAdminCredentials(email: string, password: string): {
       ok: false,
       status: 503,
       error: isWritableEnv()
-        ? 'Henüz yönetici şifresi tanımlanmamış. Lütfen ilk kurulum adımından şifre oluşturun.'
+        ? 'Yönetici parolası henüz oluşturulmamış. İlk Kurulum alanından yönetici parolasını belirleyin.'
         : 'Sunucuda ADMIN_PASSWORD ortam değişkeni henüz tanımlanmamış.',
     };
   }
@@ -199,10 +203,10 @@ export function verifyAdminCredentials(email: string, password: string): {
     return { ok: true, status: 200 };
   }
 
-  return { ok: false, status: 401, error: 'E-posta veya şifre hatalı.' };
+  return { ok: false, status: 401, error: 'Kullanıcı adı veya parola hatalı.' };
 }
 
-export function claimFirstRunAdminPassword(email: string, password: string): {
+export function claimFirstRunAdminPassword(username: string, password: string): {
   ok: boolean;
   status: number;
   error?: string;
@@ -212,16 +216,16 @@ export function claimFirstRunAdminPassword(email: string, password: string): {
     return {
       ok: false,
       status: 403,
-      error: 'İlk kurulum kilitlidir. Yönetici şifresi zaten tanımlanmıştır.',
+      error: 'İlk kurulum kilitlidir. Yönetici parolası zaten tanımlanmıştır.',
     };
   }
 
-  const normalizedEmail = email.trim().toLowerCase();
-  if (normalizedEmail !== AUTHORIZED_ADMIN_EMAIL) {
+  const normalizedUsername = username.trim().toLowerCase();
+  if (normalizedUsername !== AUTHORIZED_ADMIN_USERNAME) {
     return {
       ok: false,
       status: 403,
-      error: 'Yalnızca yetkili yönetici e-posta adresi için kurulum yapılabilir.',
+      error: `İlk kurulum yalnızca yetkili yönetici kullanıcı adı (${AUTHORIZED_ADMIN_USERNAME}) için yapılabilir.`,
     };
   }
 
@@ -229,7 +233,7 @@ export function claimFirstRunAdminPassword(email: string, password: string): {
     return {
       ok: false,
       status: 400,
-      error: 'Yönetici şifresi en az 8 karakter olmalıdır.',
+      error: 'Yönetici parolası en az 8 karakter olmalıdır.',
     };
   }
 
@@ -239,18 +243,25 @@ export function claimFirstRunAdminPassword(email: string, password: string): {
     return {
       ok: false,
       status: 500,
-      error: 'Şifre kaydedilemedi. Lütfen ortam değişkenlerini kullanın.',
+      error: 'Parola kaydedilemedi. Lütfen ortam değişkenlerini kullanın.',
     };
   }
 
   return { ok: true, status: 200 };
 }
 
-export function createSessionToken(): string {
+export function createSessionToken(options: {
+  username: string;
+  role: 'admin' | 'customer';
+  memberId?: string;
+  fullName?: string;
+}): string {
   const now = Date.now();
   const payload: SessionPayload = {
-    sub: AUTHORIZED_ADMIN_EMAIL,
-    role: 'admin',
+    sub: options.username,
+    role: options.role,
+    memberId: options.memberId,
+    fullName: options.fullName,
     jti: crypto.randomUUID(),
     iat: now,
     exp: now + SESSION_TTL_MS,
@@ -286,11 +297,20 @@ export function verifySessionToken(token: string | undefined): SessionPayload | 
     ) as Partial<SessionPayload>;
 
     if (
-      decoded.sub !== AUTHORIZED_ADMIN_EMAIL ||
-      decoded.role !== 'admin' ||
+      typeof decoded.sub !== 'string' ||
+      !decoded.sub ||
+      (decoded.role !== 'admin' && decoded.role !== 'customer') ||
       typeof decoded.jti !== 'string' ||
       typeof decoded.exp !== 'number'
     ) {
+      return null;
+    }
+
+    if (decoded.role === 'admin' && decoded.sub !== AUTHORIZED_ADMIN_USERNAME) {
+      return null;
+    }
+
+    if (decoded.role === 'customer' && typeof decoded.memberId !== 'string') {
       return null;
     }
 

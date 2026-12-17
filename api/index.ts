@@ -46,7 +46,7 @@ export default async function handler(
   }
 
   const parsedUrl = new URL(req.url || '/api', 'http://localhost');
-  const rewrittenPath = parsedUrl.searchParams.get('__butikos_path');
+  const rewrittenPath = parsedUrl.searchParams.get('__butik360_path');
   const pathname = rewrittenPath
     ? `/api/${rewrittenPath.replace(/^\/+/, '')}`
     : parsedUrl.pathname;

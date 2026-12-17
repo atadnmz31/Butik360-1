@@ -1,19 +1,26 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  LayoutDashboard,
+  LogIn,
+  LogOut,
   Package,
   Search,
   ShoppingBag,
   Trash2,
+  User,
   X,
 } from 'lucide-react';
-import { PublicProduct } from '../types/butikos';
-import { formatTRY } from '../utils/formatters';
+import { useAuth } from '../context/AuthContext';
+import { CustomerOrderSummary, PublicProduct } from '../types/butikos';
+import { formatDateTime, formatTRY } from '../utils/formatters';
+import { StorefrontTab } from '../utils/routes';
 
 interface CustomerStorefrontProps {
-  initialTab: 'catalog' | 'tracking';
-  onTabChange: (tab: 'catalog' | 'tracking') => void;
-  onNavigateAdminLogin: () => void;
+  initialTab: StorefrontTab;
+  onTabChange: (tab: StorefrontTab) => void;
+  onNavigateLogin: (initialMode?: 'login' | 'register') => void;
+  onNavigateAdminPanel: () => void;
 }
 
 interface CartItem {
@@ -28,28 +35,24 @@ interface CartItem {
   quantity: number;
 }
 
-interface TrackedOrder {
-  orderNo: string;
-  status: string;
-  paymentStatus: string;
-  channel: string;
-  totalAmount: number;
-  createdAt: string;
-  items: Array<{
-    productName: string;
-    size: string;
-    color: string;
-    quantity: number;
-    unitPrice: number;
-  }>;
-}
-
 export function CustomerStorefront({
   initialTab,
   onTabChange,
-  onNavigateAdminLogin,
+  onNavigateLogin,
+  onNavigateAdminPanel,
 }: CustomerStorefrontProps) {
-  const [activeTab, setActiveTab] = useState<'catalog' | 'tracking'>(initialTab);
+  const {
+    authenticated,
+    role,
+    username,
+    fullName,
+    phone,
+    city: memberCity,
+    instagramHandle: memberInstagram,
+    logout,
+  } = useAuth();
+
+  const [activeTab, setActiveTab] = useState<StorefrontTab>(initialTab);
   const [products, setProducts] = useState<PublicProduct[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -75,11 +78,37 @@ export function CustomerStorefront({
   const [trackPhone, setTrackPhone] = useState('');
   const [trackingLoading, setTrackingLoading] = useState(false);
   const [trackingError, setTrackingError] = useState('');
-  const [trackedOrder, setTrackedOrder] = useState<TrackedOrder | null>(null);
+  const [trackedOrder, setTrackedOrder] = useState<CustomerOrderSummary | null>(null);
+
+  // Logged-in customer's own orders
+  const [memberOrders, setMemberOrders] = useState<CustomerOrderSummary[]>([]);
+  const [memberOrdersLoading, setMemberOrdersLoading] = useState(false);
+  const [memberOrdersError, setMemberOrdersError] = useState('');
 
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
+
+  // Pre-fill checkout fields when a customer is logged in
+  useEffect(() => {
+    if (authenticated && role === 'customer') {
+      if (fullName && !customerName) setCustomerName(fullName);
+      if (phone && !customerPhone) setCustomerPhone(phone);
+      if (memberCity && city === 'İstanbul') setCity(memberCity);
+      if (memberInstagram && !instagramHandle) setInstagramHandle(memberInstagram);
+    }
+  }, [
+    authenticated,
+    role,
+    fullName,
+    phone,
+    memberCity,
+    memberInstagram,
+    customerName,
+    customerPhone,
+    city,
+    instagramHandle,
+  ]);
 
   const loadCatalog = async () => {
     setLoading(true);
@@ -110,6 +139,38 @@ export function CustomerStorefront({
   useEffect(() => {
     void loadCatalog();
   }, []);
+
+  const loadMemberOrders = async () => {
+    if (!authenticated || role !== 'customer') {
+      setMemberOrders([]);
+      return;
+    }
+    setMemberOrdersLoading(true);
+    setMemberOrdersError('');
+    try {
+      const res = await fetch('/api/customer/orders', {
+        method: 'GET',
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      if (!res.ok) {
+        setMemberOrdersError('Sipariş geçmişi yüklenemedi.');
+        return;
+      }
+      const json = (await res.json()) as { orders?: CustomerOrderSummary[] };
+      setMemberOrders(Array.isArray(json.orders) ? json.orders : []);
+    } catch {
+      setMemberOrdersError('Bağlantı hatası oluştu.');
+    } finally {
+      setMemberOrdersLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'account') {
+      void loadMemberOrders();
+    }
+  }, [activeTab, authenticated, role]);
 
   const categories = useMemo(() => {
     const set = new Set(products.map((p) => p.category));
@@ -190,9 +251,10 @@ export function CustomerStorefront({
     try {
       const res = await fetch('/api/public/orders', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          'X-Requested-With': 'ButikOS',
+          'X-Requested-With': 'Butik360',
         },
         body: JSON.stringify({
           customerName: customerName.trim(),
@@ -220,6 +282,9 @@ export function CustomerStorefront({
       setCart([]);
       setNotes('');
       await loadCatalog();
+      if (authenticated && role === 'customer') {
+        await loadMemberOrders();
+      }
     } catch {
       setCheckoutError('Sunucuya bağlanılamadı. Lütfen tekrar deneyin.');
     } finally {
@@ -240,9 +305,10 @@ export function CustomerStorefront({
     try {
       const res = await fetch('/api/public/track-order', {
         method: 'POST',
+        credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
-          'X-Requested-With': 'ButikOS',
+          'X-Requested-With': 'Butik360',
         },
         body: JSON.stringify({
           orderNo: trackOrderNo.trim(),
@@ -250,7 +316,7 @@ export function CustomerStorefront({
         }),
       });
       const json = (await res.json()) as {
-        order?: TrackedOrder;
+        order?: CustomerOrderSummary;
         error?: string;
       };
       if (!res.ok || !json.order) {
@@ -265,15 +331,23 @@ export function CustomerStorefront({
     }
   };
 
-  const switchTab = (tab: 'catalog' | 'tracking') => {
+  const switchTab = (tab: StorefrontTab) => {
     setActiveTab(tab);
     onTabChange(tab);
   };
 
+  const handleMemberLogout = async () => {
+    await logout();
+    setMemberOrders([]);
+    if (activeTab === 'account') {
+      switchTab('catalog');
+    }
+  };
+
   return (
     <div className="min-h-dvh flex flex-col bg-slate-50 text-slate-900">
-      {/* Top Bar Contract: Brand left, nav links center, 1 primary action right */}
-      <header className="sticky top-0 z-30 h-16 bg-white border-b border-slate-200 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 sm:gap-8">
+      {/* Top Bar Contract: Brand left, nav links center, account + cart right */}
+      <header className="sticky top-0 z-30 h-16 bg-white border-b border-slate-200 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 sm:gap-6">
         <a
           href="/"
           onClick={(e) => {
@@ -292,12 +366,14 @@ export function CustomerStorefront({
               strokeLinejoin="round"
             />
           </svg>
-          <span className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
-            Atölye Moda Butik
-          </span>
+          <div className="leading-tight">
+            <span className="font-display text-base sm:text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap block">
+              BUTIK360
+            </span>
+          </div>
         </a>
 
-        <nav className="flex items-center gap-4 sm:gap-6 text-sm font-medium">
+        <nav className="flex items-center gap-4 sm:gap-6 text-xs sm:text-sm font-medium overflow-x-auto">
           <button
             type="button"
             onClick={() => switchTab('catalog')}
@@ -320,16 +396,72 @@ export function CustomerStorefront({
           >
             Sipariş Takibi
           </button>
+          {authenticated && role === 'customer' && (
+            <button
+              type="button"
+              onClick={() => switchTab('account')}
+              className={`whitespace-nowrap shrink-0 py-1 transition-colors ${
+                activeTab === 'account'
+                  ? 'text-slate-900 border-b-2 border-slate-900'
+                  : 'text-slate-500 hover:text-slate-900'
+              }`}
+            >
+              Siparişlerim
+            </button>
+          )}
         </nav>
 
-        <button
-          type="button"
-          onClick={() => setCartOpen(true)}
-          className="inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 text-sm font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
-        >
-          <ShoppingBag className="w-4 h-4 shrink-0" />
-          <span>Sepetim ({cartCount})</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          {authenticated && role === 'admin' ? (
+            <button
+              type="button"
+              onClick={onNavigateAdminPanel}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium text-teal-800 bg-teal-50 border border-teal-200 hover:bg-teal-100 rounded-lg transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
+            >
+              <LayoutDashboard className="w-4 h-4 shrink-0" />
+              <span className="hidden sm:inline">Yönetici Paneli</span>
+              <span className="sm:hidden">Panel</span>
+            </button>
+          ) : authenticated && role === 'customer' ? (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => switchTab('account')}
+                className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap min-h-[40px]"
+              >
+                <User className="w-3.5 h-3.5 shrink-0" />
+                <span>@{username}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleMemberLogout}
+                title="Çıkış Yap"
+                className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium text-slate-600 hover:text-red-600 border border-slate-200 rounded-lg transition-colors whitespace-nowrap min-h-[40px]"
+              >
+                <LogOut className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden md:inline">Çıkış</span>
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onNavigateLogin('login')}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium text-slate-700 border border-slate-300 bg-white hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
+            >
+              <LogIn className="w-4 h-4 shrink-0" />
+              <span>Giriş Yap</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setCartOpen(true)}
+            className="inline-flex items-center gap-2 px-3 sm:px-4 py-2 text-xs sm:text-sm font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
+          >
+            <ShoppingBag className="w-4 h-4 shrink-0" />
+            <span>Sepetim ({cartCount})</span>
+          </button>
+        </div>
       </header>
 
       <main className="flex-1 max-w-[1200px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -337,6 +469,9 @@ export function CustomerStorefront({
           <div className="space-y-8">
             <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-slate-200 pb-6">
               <div>
+                <div className="text-xs font-semibold uppercase tracking-wider text-teal-700 mb-1">
+                  Atölye Moda Butik · Butik360
+                </div>
                 <h1 className="font-display text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
                   Yeni Sezon Koleksiyonu
                 </h1>
@@ -491,7 +626,7 @@ export function CustomerStorefront({
               </div>
             )}
           </div>
-        ) : (
+        ) : activeTab === 'tracking' ? (
           <div className="max-w-lg mx-auto space-y-6">
             <div>
               <h1 className="font-display text-2xl font-bold text-slate-900 tracking-tight">
@@ -520,7 +655,7 @@ export function CustomerStorefront({
                   type="text"
                   value={trackOrderNo}
                   onChange={(e) => setTrackOrderNo(e.target.value)}
-                  placeholder="Örn: BTK-1018"
+                  placeholder="Örn: B360-1018"
                   className="w-full px-3 py-2 text-base sm:text-sm font-mono border border-slate-300 rounded-lg"
                 />
               </div>
@@ -588,24 +723,142 @@ export function CustomerStorefront({
               </div>
             )}
           </div>
+        ) : (
+          <div className="max-w-2xl mx-auto space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-4">
+              <div>
+                <h1 className="font-display text-2xl font-bold text-slate-900 tracking-tight">
+                  Siparişlerim
+                </h1>
+                <p className="text-sm text-slate-500 mt-1">
+                  {fullName ? `${fullName} (@${username})` : `@${username}`} hesabınıza ait siparişler.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => switchTab('catalog')}
+                className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg self-start sm:self-auto"
+              >
+                Alışverişe Dön
+              </button>
+            </div>
+
+            {!authenticated || role !== 'customer' ? (
+              <div className="bg-white border border-slate-200 rounded-xl p-8 text-center space-y-4">
+                <p className="text-sm text-slate-600">
+                  Sipariş geçmişinizi görmek için üye hesabınızla giriş yapın.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => onNavigateLogin('login')}
+                  className="px-4 py-2.5 text-sm font-medium text-white bg-slate-900 rounded-lg"
+                >
+                  Giriş Yap / Üye Ol
+                </button>
+              </div>
+            ) : memberOrdersLoading ? (
+              <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-sm text-slate-500">
+                Siparişleriniz yükleniyor...
+              </div>
+            ) : memberOrdersError ? (
+              <div className="bg-white border border-slate-200 rounded-xl p-6 text-center text-sm text-red-700">
+                {memberOrdersError}
+              </div>
+            ) : memberOrders.length === 0 ? (
+              <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-3">
+                <p className="text-sm text-slate-500">
+                  Henüz hesabınıza bağlı bir sipariş bulunmuyor.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => switchTab('catalog')}
+                  className="px-4 py-2 text-xs font-medium text-white bg-slate-900 rounded-lg"
+                >
+                  Koleksiyonu İncele
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {memberOrders.map((ord) => (
+                  <div
+                    key={ord.orderNo}
+                    className="bg-white border border-slate-200 rounded-xl p-5 space-y-3"
+                  >
+                    <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                      <div>
+                        <div className="font-mono font-bold text-slate-900">
+                          {ord.orderNo}
+                        </div>
+                        <div className="text-xs text-slate-500 mt-0.5">
+                          {formatDateTime(ord.createdAt)} · {ord.paymentStatus}
+                        </div>
+                      </div>
+                      <span className="text-xs font-semibold text-teal-700">
+                        {ord.status}
+                      </span>
+                    </div>
+
+                    <div className="divide-y divide-slate-100 text-sm">
+                      {ord.items.map((it, i) => (
+                        <div key={i} className="py-2 flex justify-between gap-3">
+                          <div>
+                            <div className="font-medium text-slate-900">
+                              {it.productName}
+                            </div>
+                            <div className="text-xs text-slate-500">
+                              {it.size} · {it.color} · {it.quantity} adet
+                            </div>
+                          </div>
+                          <div className="font-mono tabular-nums font-medium text-slate-900">
+                            {formatTRY(it.unitPrice * it.quantity)}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="pt-2 border-t border-slate-100 flex justify-between text-sm font-semibold text-slate-900">
+                      <span>Toplam</span>
+                      <span className="font-mono tabular-nums">
+                        {formatTRY(ord.totalAmount)}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         )}
       </main>
 
       <footer className="border-t border-slate-200 bg-white px-4 sm:px-6 lg:px-8 py-5">
         <div className="max-w-[1200px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
-          <span>© {new Date().getFullYear()} Atölye Moda Butik · ButikOS</span>
-          <a
-            href="/yonetici-giris"
-            onClick={(e) => {
-              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
-                e.preventDefault();
-                onNavigateAdminLogin();
-              }
-            }}
-            className="text-slate-500 hover:text-slate-900 transition-colors"
-          >
-            Yönetici Girişi
-          </a>
+          <span>© {new Date().getFullYear()} Atölye Moda Butik · Butik360</span>
+          <div className="flex items-center gap-4">
+            <a
+              href="/uye-ol"
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  onNavigateLogin('register');
+                }
+              }}
+              className="text-slate-500 hover:text-slate-900 transition-colors"
+            >
+              Üye Ol
+            </a>
+            <a
+              href="/giris"
+              onClick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  onNavigateLogin('login');
+                }
+              }}
+              className="text-slate-500 hover:text-slate-900 transition-colors"
+            >
+              Giriş Yap / Yönetici Paneli
+            </a>
+          </div>
         </div>
       </footer>
 
@@ -644,7 +897,7 @@ export function CustomerStorefront({
                     <span className="font-mono font-bold">{createdOrderNo}</span>
                   </p>
                   <p className="text-xs text-emerald-800">
-                    Sipariş Takibi sayfasından sipariş numaranız ve telefon numaranız ile durumunu takip edebilirsiniz.
+                    Sipariş Takibi sayfasından veya üye hesabınızdaki Siparişlerim sekmesinden durumunu takip edebilirsiniz.
                   </p>
                 </div>
               ) : cart.length === 0 ? (

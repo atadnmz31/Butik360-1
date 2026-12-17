@@ -1,5 +1,5 @@
 import {
-  AUTHORIZED_ADMIN_EMAIL,
+  AUTHORIZED_ADMIN_USERNAME,
   SESSION_COOKIE_NAME,
   buildClearSessionCookieHeader,
   buildSessionCookieHeader,
@@ -18,12 +18,16 @@ import {
   addAdminCustomer,
   addAdminProduct,
   adjustAdminVariantStock,
+  authenticateCustomerMember,
   createAdminOrder,
   createAdminReturn,
   createPublicCustomerOrder,
   deleteAdminProduct,
   getAdminStore,
+  getCustomerMemberById,
+  getOrdersForMember,
   getPublicCatalog,
+  registerCustomerMember,
   resetAdminStore,
   trackPublicOrder,
   updateAdminCustomer,
@@ -78,7 +82,7 @@ function verifyMutationSecurity(req: ApiRequest): { ok: boolean; error?: string 
 
   // Require custom header on mutating API calls to block cross-site HTML form CSRF
   const requestedWith = getHeader(req.headers, 'x-requested-with');
-  if (requestedWith !== 'ButikOS') {
+  if (requestedWith !== 'Butik360') {
     return { ok: false, error: 'Geçersiz istek başlığı.' };
   }
 
@@ -102,7 +106,7 @@ function verifyMutationSecurity(req: ApiRequest): { ok: boolean; error?: string 
 }
 
 function normalizePathname(rawPathname: string): string {
-  // Support both /api/... and /.netlify/functions/api/...
+  // Support /api/..., /.netlify/functions/api/..., and Vercel rewrites
   let clean = rawPathname.split('?')[0] || '/';
   if (clean.startsWith('/.netlify/functions/api')) {
     clean = '/api' + clean.slice('/.netlify/functions/api'.length);
@@ -125,11 +129,45 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
   // ------------------ AUTH ROUTES ------------------
   if (pathname === '/api/auth/status' && method === 'GET') {
     const cfg = getAuthConfigurationState();
+    if (!session) {
+      return {
+        status: 200,
+        body: {
+          authenticated: false,
+          setupRequired: cfg.canSetupFirstRun,
+          envMissing: cfg.envMissing,
+        },
+      };
+    }
+
+    if (session.role === 'admin') {
+      return {
+        status: 200,
+        body: {
+          authenticated: true,
+          role: 'admin',
+          username: session.sub,
+          fullName: 'Atölye Moda Yöneticisi',
+          setupRequired: false,
+          envMissing: false,
+        },
+      };
+    }
+
+    const member = session.memberId
+      ? getCustomerMemberById(session.memberId)
+      : null;
+
     return {
       status: 200,
       body: {
-        authenticated: Boolean(session),
-        email: session ? session.sub : undefined,
+        authenticated: true,
+        role: 'customer',
+        username: member?.username ?? session.sub,
+        fullName: member?.fullName ?? session.fullName,
+        phone: member?.phone,
+        city: member?.city,
+        instagramHandle: member?.instagramHandle,
         setupRequired: cfg.canSetupFirstRun,
         envMissing: cfg.envMissing,
       },
@@ -145,9 +183,9 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       };
     }
 
-    const body = (req.body ?? {}) as { email?: string; password?: string };
+    const body = (req.body ?? {}) as { username?: string; password?: string };
     const result = claimFirstRunAdminPassword(
-      String(body.email ?? ''),
+      String(body.username ?? ''),
       String(body.password ?? '')
     );
 
@@ -157,13 +195,77 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
     }
 
     clearLoginFailures(req.clientIp);
-    const token = createSessionToken();
+    const token = createSessionToken({
+      username: AUTHORIZED_ADMIN_USERNAME,
+      role: 'admin',
+      fullName: 'Atölye Moda Yöneticisi',
+    });
     return {
       status: 200,
       headers: {
         'Set-Cookie': buildSessionCookieHeader(token, req.isHttps),
       },
-      body: { authenticated: true, email: AUTHORIZED_ADMIN_EMAIL },
+      body: {
+        authenticated: true,
+        role: 'admin',
+        username: AUTHORIZED_ADMIN_USERNAME,
+        fullName: 'Atölye Moda Yöneticisi',
+      },
+    };
+  }
+
+  if (pathname === '/api/auth/register' && method === 'POST') {
+    const rate = checkLoginRateLimit(req.clientIp);
+    if (!rate.allowed) {
+      return {
+        status: 429,
+        body: { error: 'Çok fazla işlem denemesi. Lütfen biraz sonra tekrar deneyin.' },
+      };
+    }
+
+    const body = (req.body ?? {}) as {
+      fullName?: string;
+      phone?: string;
+      username?: string;
+      password?: string;
+      city?: string;
+      instagramHandle?: string;
+    };
+
+    const result = registerCustomerMember({
+      fullName: String(body.fullName ?? ''),
+      phone: String(body.phone ?? ''),
+      username: String(body.username ?? ''),
+      password: String(body.password ?? ''),
+      city: body.city ? String(body.city) : undefined,
+      instagramHandle: body.instagramHandle ? String(body.instagramHandle) : undefined,
+    });
+
+    if (!result.ok) {
+      return { status: result.status, body: { error: result.error } };
+    }
+
+    const token = createSessionToken({
+      username: result.member.username,
+      role: 'customer',
+      memberId: result.member.id,
+      fullName: result.member.fullName,
+    });
+
+    return {
+      status: 201,
+      headers: {
+        'Set-Cookie': buildSessionCookieHeader(token, req.isHttps),
+      },
+      body: {
+        authenticated: true,
+        role: 'customer',
+        username: result.member.username,
+        fullName: result.member.fullName,
+        phone: result.member.phone,
+        city: result.member.city,
+        instagramHandle: result.member.instagramHandle,
+      },
     };
   }
 
@@ -172,29 +274,79 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
     if (!rate.allowed) {
       return {
         status: 429,
-        body: { error: 'Çok fazla başarısız giriş denemesi. Lütfen 10 dakika sonra tekrar deneyin.' },
+        body: {
+          error: 'Çok fazla başarısız giriş denemesi. Lütfen 10 dakika sonra tekrar deneyin.',
+        },
       };
     }
 
-    const body = (req.body ?? {}) as { email?: string; password?: string };
-    const result = verifyAdminCredentials(
-      String(body.email ?? ''),
-      String(body.password ?? '')
-    );
+    const body = (req.body ?? {}) as { username?: string; password?: string };
+    const username = String(body.username ?? '').trim().toLowerCase();
+    const password = String(body.password ?? '');
 
-    if (!result.ok) {
+    if (!username || !password) {
+      return {
+        status: 400,
+        body: { error: 'Kullanıcı adı ve parola alanlarını doldurun.' },
+      };
+    }
+
+    // Unified login: route authorized admin username to admin verification,
+    // all other usernames to registered customer member verification.
+    if (username === AUTHORIZED_ADMIN_USERNAME) {
+      const adminRes = verifyAdminCredentials(username, password);
+      if (!adminRes.ok) {
+        recordLoginFailure(req.clientIp);
+        return { status: adminRes.status, body: { error: adminRes.error } };
+      }
+
+      clearLoginFailures(req.clientIp);
+      const token = createSessionToken({
+        username: AUTHORIZED_ADMIN_USERNAME,
+        role: 'admin',
+        fullName: 'Atölye Moda Yöneticisi',
+      });
+      return {
+        status: 200,
+        headers: {
+          'Set-Cookie': buildSessionCookieHeader(token, req.isHttps),
+        },
+        body: {
+          authenticated: true,
+          role: 'admin',
+          username: AUTHORIZED_ADMIN_USERNAME,
+          fullName: 'Atölye Moda Yöneticisi',
+        },
+      };
+    }
+
+    const memberRes = authenticateCustomerMember(username, password);
+    if (!memberRes.ok) {
       recordLoginFailure(req.clientIp);
-      return { status: result.status, body: { error: result.error } };
+      return { status: memberRes.status, body: { error: memberRes.error } };
     }
 
     clearLoginFailures(req.clientIp);
-    const token = createSessionToken();
+    const token = createSessionToken({
+      username: memberRes.member.username,
+      role: 'customer',
+      memberId: memberRes.member.id,
+      fullName: memberRes.member.fullName,
+    });
     return {
       status: 200,
       headers: {
         'Set-Cookie': buildSessionCookieHeader(token, req.isHttps),
       },
-      body: { authenticated: true, email: AUTHORIZED_ADMIN_EMAIL },
+      body: {
+        authenticated: true,
+        role: 'customer',
+        username: memberRes.member.username,
+        fullName: memberRes.member.fullName,
+        phone: memberRes.member.phone,
+        city: memberRes.member.city,
+        instagramHandle: memberRes.member.instagramHandle,
+      },
     };
   }
 
@@ -209,7 +361,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
     };
   }
 
-  // ------------------ PUBLIC CUSTOMER ROUTES ------------------
+  // ------------------ PUBLIC & MEMBER CUSTOMER ROUTES ------------------
   if (pathname === '/api/public/catalog' && method === 'GET') {
     return {
       status: 200,
@@ -227,6 +379,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       items?: Array<{ productId: string; variantId: string; quantity: number }>;
     };
     const result = createPublicCustomerOrder({
+      memberId: session?.role === 'customer' ? session.memberId : undefined,
       customerName: String(body.customerName ?? ''),
       customerPhone: String(body.customerPhone ?? ''),
       city: body.city ? String(body.city) : undefined,
@@ -250,18 +403,39 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
     if (!tracked) {
       return {
         status: 404,
-        body: { error: 'Sipariş numarası ve telefon numarası ile eşleşen sipariş bulunamadı.' },
+        body: {
+          error: 'Sipariş numarası ve telefon numarası ile eşleşen sipariş bulunamadı.',
+        },
       };
     }
     return { status: 200, body: { order: tracked } };
   }
 
+  if (pathname === '/api/customer/orders' && method === 'GET') {
+    if (!session || session.role !== 'customer' || !session.memberId) {
+      return {
+        status: 401,
+        body: { error: 'Sipariş geçmişinizi görmek için üye girişi yapın.' },
+      };
+    }
+    return {
+      status: 200,
+      body: { orders: getOrdersForMember(session.memberId) },
+    };
+  }
+
   // ------------------ PROTECTED ADMIN ROUTES ------------------
   if (pathname.startsWith('/api/admin/')) {
-    if (!session || session.sub !== AUTHORIZED_ADMIN_EMAIL || session.role !== 'admin') {
+    if (!session) {
       return {
         status: 401,
         body: { error: 'Yetkisiz erişim. Yönetici oturumu gerekli.' },
+      };
+    }
+    if (session.role !== 'admin' || session.sub !== AUTHORIZED_ADMIN_USERNAME) {
+      return {
+        status: 403,
+        body: { error: 'Bu alana yalnızca yetkili yönetici erişebilir.' },
       };
     }
 

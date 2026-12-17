@@ -7,5 +7,6 @@ coverage/
 .env*
 !.env.example
 .butikos-data/
+.butik360-data/
 server.js
 .vercel/

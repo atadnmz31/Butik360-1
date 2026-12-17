@@ -1,9 +1,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createInitialSeedData } from '../src/data/seedData.ts';
+import {
+  AUTHORIZED_ADMIN_USERNAME,
+  hashPasswordScrypt,
+  isWritableEnv,
+  verifyScryptHash,
+} from './auth.ts';
 import type {
   ButikosStoreData,
   Customer,
+  CustomerOrderSummary,
+  MemberAccount,
   Order,
   OrderItem,
   OrderStatus,
@@ -14,20 +22,16 @@ import type {
   ReturnStatus,
 } from '../src/types/butikos.ts';
 
-function isWritableEnv(): boolean {
-  if (
-    process.env.VERCEL === '1' ||
-    Boolean(process.env.VERCEL_ENV) ||
-    process.env.NETLIFY === 'true' ||
-    Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME)
-  ) {
-    return false;
-  }
-  return true;
+function getDataDir(): string {
+  return path.resolve(process.cwd(), '.butik360-data');
 }
 
 function getStoreFilePath(): string {
-  return path.resolve(process.cwd(), '.butikos-data', 'store.json');
+  return path.join(getDataDir(), 'store.json');
+}
+
+function getMembersFilePath(): string {
+  return path.join(getDataDir(), 'members.json');
 }
 
 function generateServerId(prefix: string): string {
@@ -35,6 +39,7 @@ function generateServerId(prefix: string): string {
 }
 
 let memoryStore: ButikosStoreData | null = null;
+let memoryMembers: MemberAccount[] | null = null;
 
 function loadStore(): ButikosStoreData {
   if (memoryStore) return memoryStore;
@@ -69,12 +74,269 @@ function saveStore(data: ButikosStoreData): void {
   memoryStore = data;
   if (!isWritableEnv()) return;
   try {
-    const dir = path.dirname(getStoreFilePath());
+    const dir = getDataDir();
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(getStoreFilePath(), JSON.stringify(data, null, 2), 'utf8');
   } catch {
     // ignore read-only error
   }
+}
+
+function loadMembers(): MemberAccount[] {
+  if (memoryMembers) return memoryMembers;
+
+  if (isWritableEnv()) {
+    try {
+      const filePath = getMembersFilePath();
+      if (fs.existsSync(filePath)) {
+        const raw = fs.readFileSync(filePath, 'utf8');
+        const parsed = JSON.parse(raw) as MemberAccount[];
+        if (Array.isArray(parsed)) {
+          memoryMembers = parsed;
+          return memoryMembers;
+        }
+      }
+    } catch {
+      // ignore parse failure
+    }
+  }
+
+  memoryMembers = [];
+  return memoryMembers;
+}
+
+function saveMembers(members: MemberAccount[]): void {
+  memoryMembers = members;
+  if (!isWritableEnv()) return;
+  try {
+    const dir = getDataDir();
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(getMembersFilePath(), JSON.stringify(members, null, 2), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+  } catch {
+    // ignore read-only error
+  }
+}
+
+const RESERVED_USERNAMES = new Set([
+  'admin',
+  'administrator',
+  'yonetici',
+  'root',
+  'system',
+  'butik360',
+  AUTHORIZED_ADMIN_USERNAME,
+]);
+
+export function registerCustomerMember(input: {
+  fullName: string;
+  phone: string;
+  username: string;
+  password: string;
+  city?: string;
+  instagramHandle?: string;
+}):
+  | {
+      ok: true;
+      member: {
+        id: string;
+        username: string;
+        fullName: string;
+        phone: string;
+        city?: string;
+        instagramHandle?: string;
+      };
+    }
+  | { ok: false; status: number; error: string } {
+  const fullName = input.fullName?.trim();
+  const phone = input.phone?.trim();
+  const username = input.username?.trim().toLowerCase();
+  const password = input.password ?? '';
+
+  if (!fullName || fullName.length < 2) {
+    return { ok: false, status: 400, error: 'Lütfen ad soyad bilginizi girin.' };
+  }
+  const phoneDigits = phone.replace(/\D/g, '');
+  if (phoneDigits.length < 10) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Lütfen geçerli bir telefon numarası girin (ör. 05XX XXX XX XX).',
+    };
+  }
+  if (!/^[a-z0-9._-]{3,24}$/.test(username)) {
+    return {
+      ok: false,
+      status: 400,
+      error:
+        'Kullanıcı adı 3-24 karakter arasında olmalı ve yalnızca küçük harf, rakam, nokta, alt çizgi veya tire içermelidir.',
+    };
+  }
+  if (RESERVED_USERNAMES.has(username)) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Bu kullanıcı adı rezerve edilmiştir. Lütfen farklı bir kullanıcı adı seçin.',
+    };
+  }
+  if (password.length < 6) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Parola en az 6 karakter olmalıdır.',
+    };
+  }
+
+  const members = loadMembers();
+  if (members.some((m) => m.username === username)) {
+    return {
+      ok: false,
+      status: 409,
+      error: 'Bu kullanıcı adı zaten kayıtlı. Lütfen giriş yapın veya başka bir ad deneyin.',
+    };
+  }
+
+  const store = loadStore();
+  const normPhone = phone.replace(/\s+/g, '');
+  let existingCustomer = store.customers.find(
+    (c) => c.phone.replace(/\s+/g, '') === normPhone
+  );
+  if (!existingCustomer) {
+    existingCustomer = {
+      id: generateServerId('cus'),
+      name: fullName,
+      phone,
+      city: input.city?.trim() || undefined,
+      instagramHandle: input.instagramHandle?.trim() || undefined,
+      createdAt: new Date().toISOString(),
+    };
+    saveStore({
+      ...store,
+      customers: [existingCustomer, ...store.customers],
+    });
+  }
+
+  const newMember: MemberAccount = {
+    id: generateServerId('mem'),
+    username,
+    fullName,
+    phone,
+    city: input.city?.trim() || existingCustomer.city,
+    instagramHandle:
+      input.instagramHandle?.trim() || existingCustomer.instagramHandle,
+    passwordHash: hashPasswordScrypt(password),
+    customerId: existingCustomer.id,
+    createdAt: new Date().toISOString(),
+  };
+
+  saveMembers([newMember, ...members]);
+
+  return {
+    ok: true,
+    member: {
+      id: newMember.id,
+      username: newMember.username,
+      fullName: newMember.fullName,
+      phone: newMember.phone,
+      city: newMember.city,
+      instagramHandle: newMember.instagramHandle,
+    },
+  };
+}
+
+export function authenticateCustomerMember(
+  usernameInput: string,
+  password: string
+):
+  | {
+      ok: true;
+      member: {
+        id: string;
+        username: string;
+        fullName: string;
+        phone: string;
+        city?: string;
+        instagramHandle?: string;
+      };
+    }
+  | { ok: false; status: number; error: string } {
+  const username = usernameInput.trim().toLowerCase();
+  if (!username || !password) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Kullanıcı adı ve parola zorunludur.',
+    };
+  }
+
+  const members = loadMembers();
+  const found = members.find((m) => m.username === username);
+  if (!found || !verifyScryptHash(password, found.passwordHash)) {
+    return {
+      ok: false,
+      status: 401,
+      error: 'Kullanıcı adı veya parola hatalı.',
+    };
+  }
+
+  return {
+    ok: true,
+    member: {
+      id: found.id,
+      username: found.username,
+      fullName: found.fullName,
+      phone: found.phone,
+      city: found.city,
+      instagramHandle: found.instagramHandle,
+    },
+  };
+}
+
+export function getCustomerMemberById(memberId: string) {
+  const members = loadMembers();
+  const found = members.find((m) => m.id === memberId);
+  if (!found) return null;
+  return {
+    id: found.id,
+    username: found.username,
+    fullName: found.fullName,
+    phone: found.phone,
+    city: found.city,
+    instagramHandle: found.instagramHandle,
+  };
+}
+
+export function getOrdersForMember(memberId: string): CustomerOrderSummary[] {
+  const members = loadMembers();
+  const member = members.find((m) => m.id === memberId);
+  if (!member) return [];
+
+  const normMemberPhone = member.phone.replace(/\s+/g, '').replace(/\D/g, '');
+  const store = loadStore();
+
+  return store.orders
+    .filter((o) => {
+      if (o.memberId === member.id) return true;
+      const ordPhone = o.customerPhone.replace(/\s+/g, '').replace(/\D/g, '');
+      return Boolean(normMemberPhone && ordPhone === normMemberPhone);
+    })
+    .map((o) => ({
+      orderNo: o.orderNo,
+      status: o.status,
+      paymentStatus: o.paymentStatus,
+      channel: o.channel,
+      totalAmount: o.totalAmount,
+      createdAt: o.createdAt,
+      items: o.items.map((it) => ({
+        productName: it.productName,
+        size: it.size,
+        color: it.color,
+        quantity: it.quantity,
+        unitPrice: it.unitPrice,
+      })),
+    }));
 }
 
 export function getAdminStore(): ButikosStoreData {
@@ -107,13 +369,24 @@ export function getPublicCatalog() {
 }
 
 export function createPublicCustomerOrder(input: {
+  memberId?: string;
   customerName: string;
   customerPhone: string;
   city?: string;
   instagramHandle?: string;
   notes?: string;
   items: Array<{ productId: string; variantId: string; quantity: number }>;
-}): { ok: true; order: { orderNo: string; totalAmount: number; status: OrderStatus; createdAt: string } } | { ok: false; status: number; error: string } {
+}):
+  | {
+      ok: true;
+      order: {
+        orderNo: string;
+        totalAmount: number;
+        status: OrderStatus;
+        createdAt: string;
+      };
+    }
+  | { ok: false; status: number; error: string } {
   const name = input.customerName?.trim();
   const phone = input.customerPhone?.trim();
   if (!name || !phone || !Array.isArray(input.items) || input.items.length === 0) {
@@ -186,8 +459,8 @@ export function createPublicCustomerOrder(input: {
   }
 
   const maxNum = store.orders.reduce((max, o) => {
-    const match = o.orderNo.match(/\d+/);
-    return match ? Math.max(max, Number(match[0])) : max;
+    const match = o.orderNo.match(/(\d+)$/);
+    return match ? Math.max(max, Number(match[1])) : max;
   }, 1000);
 
   const totalAmount = builtItems.reduce(
@@ -197,8 +470,9 @@ export function createPublicCustomerOrder(input: {
 
   const newOrder: Order = {
     id: generateServerId('ord'),
-    orderNo: `BTK-${maxNum + 1}`,
+    orderNo: `B360-${maxNum + 1}`,
     customerId: customer.id,
+    memberId: input.memberId,
     customerName: customer.name,
     customerPhone: customer.phone,
     channel: 'Web Sitesi',
@@ -379,13 +653,13 @@ export function createAdminOrder(
   }
 
   const maxNum = store.orders.reduce((max, o) => {
-    const match = o.orderNo.match(/\d+/);
-    return match ? Math.max(max, Number(match[0])) : max;
+    const match = o.orderNo.match(/(\d+)$/);
+    return match ? Math.max(max, Number(match[1])) : max;
   }, 1000);
 
   const createdOrder: Order = {
     id: generateServerId('ord'),
-    orderNo: `BTK-${maxNum + 1}`,
+    orderNo: `B360-${maxNum + 1}`,
     customerId: existingCustomer.id,
     customerName: existingCustomer.name,
     customerPhone: existingCustomer.phone,
@@ -506,8 +780,8 @@ export function createAdminReturn(
 ): ButikosStoreData {
   const store = loadStore();
   const maxNum = store.returns.reduce((max, r) => {
-    const match = r.returnNo.match(/\d+/);
-    return match ? Math.max(max, Number(match[0])) : max;
+    const match = r.returnNo.match(/(\d+)$/);
+    return match ? Math.max(max, Number(match[1])) : max;
   }, 300);
 
   const newReturn: ReturnRequest = {
