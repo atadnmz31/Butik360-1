@@ -1,20 +1,27 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Building2,
   Check,
+  Database,
+  Download,
   LogOut,
   Play,
   RefreshCw,
   Search,
   ShieldCheck,
   Snowflake,
+  Upload,
   UserCheck,
   UserX,
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { AdminMemberWithUsage, PlatformAdminData } from '../types/butikos';
+import {
+  AdminMemberWithUsage,
+  PlatformAdminData,
+  PlatformBackupPayload,
+} from '../types/butikos';
 import { formatDateTime, formatNumber, formatShortDate } from '../utils/formatters';
 
 interface PlatformAdminViewProps {
@@ -63,6 +70,11 @@ export function PlatformAdminView({ onLogoutSuccess }: PlatformAdminViewProps) {
   const [cancelling, setCancelling] = useState(false);
   const [cancelFeedback, setCancelFeedback] = useState<string | null>(null);
 
+  // Backup & restore state
+  const [downloadingBackup, setDownloadingBackup] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  const restoreInputRef = useRef<HTMLInputElement | null>(null);
+
   const loadAdminOverview = useCallback(
     async (isManual = false) => {
       if (isManual) setRefreshing(true);
@@ -89,6 +101,7 @@ export function PlatformAdminView({ onLogoutSuccess }: PlatformAdminViewProps) {
           cancelledMembers: Array.isArray(json.cancelledMembers)
             ? json.cancelledMembers
             : [],
+          storageInfo: json.storageInfo,
         });
       } catch {
         setError('Sunucu bağlantısı kurulamadı.');
@@ -206,12 +219,13 @@ export function PlatformAdminView({ onLogoutSuccess }: PlatformAdminViewProps) {
       const label = memberToFreeze.businessName || memberToFreeze.fullName;
       const uname = memberToFreeze.username;
 
-      setData({
+      setData((prev) => ({
         members: Array.isArray(next.members) ? next.members : [],
         cancelledMembers: Array.isArray(next.cancelledMembers)
           ? next.cancelledMembers
           : [],
-      });
+        storageInfo: next.storageInfo ?? prev.storageInfo,
+      }));
       setMemberToFreeze(null);
       setFreezeReason('');
       setCancelFeedback(
@@ -253,12 +267,13 @@ export function PlatformAdminView({ onLogoutSuccess }: PlatformAdminViewProps) {
       }
 
       const next = (await res.json()) as PlatformAdminData;
-      setData({
+      setData((prev) => ({
         members: Array.isArray(next.members) ? next.members : [],
         cancelledMembers: Array.isArray(next.cancelledMembers)
           ? next.cancelledMembers
           : [],
-      });
+        storageInfo: next.storageInfo ?? prev.storageInfo,
+      }));
       setCancelFeedback(
         `${member.businessName || member.fullName} (@${member.username}) hesabı tekrar aktifleştirildi.`
       );
@@ -307,12 +322,13 @@ export function PlatformAdminView({ onLogoutSuccess }: PlatformAdminViewProps) {
       const cancelledLabel = memberToCancel.businessName || memberToCancel.fullName;
       const cancelledUsername = memberToCancel.username;
 
-      setData({
+      setData((prev) => ({
         members: Array.isArray(next.members) ? next.members : [],
         cancelledMembers: Array.isArray(next.cancelledMembers)
           ? next.cancelledMembers
           : [],
-      });
+        storageInfo: next.storageInfo ?? prev.storageInfo,
+      }));
       setMemberToCancel(null);
       setCancelReason('');
       setCancelFeedback(
@@ -323,6 +339,108 @@ export function PlatformAdminView({ onLogoutSuccess }: PlatformAdminViewProps) {
       setError('Sunucu bağlantısı kurulamadı.');
     } finally {
       setCancelling(false);
+    }
+  };
+
+  const handleDownloadBackup = async () => {
+    if (downloadingBackup) return;
+    setDownloadingBackup(true);
+    setError('');
+    try {
+      const res = await fetch('/api/admin/backup', {
+        method: 'GET',
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      if (res.status === 401 || res.status === 403) {
+        await refreshStatus();
+        return;
+      }
+      if (!res.ok) {
+        setError('Platform yedeği oluşturulamadı.');
+        return;
+      }
+      const payload = (await res.json()) as PlatformBackupPayload;
+      const blob = new Blob([JSON.stringify(payload, null, 2)], {
+        type: 'application/json;charset=utf-8',
+      });
+      const url = URL.createObjectURL(blob);
+      const dateStr = new Date().toISOString().slice(0, 10);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `butik360-yedek-${dateStr}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      setCancelFeedback(
+        `${payload.members.length} üye işletme ve tüm mağaza verileri yedek dosyasına indirildi.`
+      );
+      setTimeout(() => setCancelFeedback(null), 5000);
+    } catch {
+      setError('Yedek indirilirken sunucu bağlantısı kurulamadı.');
+    } finally {
+      setDownloadingBackup(false);
+    }
+  };
+
+  const handleRestoreFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || restoring) return;
+
+    setRestoring(true);
+    setError('');
+
+    try {
+      const rawText = await file.text();
+      const parsed = JSON.parse(rawText) as PlatformBackupPayload;
+      if (!parsed || !Array.isArray(parsed.members)) {
+        setError('Seçilen dosya geçerli bir Butik360 yedek dosyası değil.');
+        return;
+      }
+
+      const res = await fetch('/api/admin/restore', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'Butik360',
+        },
+        body: JSON.stringify({ backup: parsed, mode: 'merge' }),
+      });
+
+      if (res.status === 401 || res.status === 403) {
+        await refreshStatus();
+        return;
+      }
+      if (!res.ok) {
+        const errJson = (await res.json()) as { error?: string };
+        setError(errJson.error || 'Yedek geri yüklenemedi.');
+        return;
+      }
+
+      const json = (await res.json()) as {
+        importedMembers?: number;
+        data?: PlatformAdminData;
+      };
+      if (json.data) {
+        setData({
+          members: Array.isArray(json.data.members) ? json.data.members : [],
+          cancelledMembers: Array.isArray(json.data.cancelledMembers)
+            ? json.data.cancelledMembers
+            : [],
+          storageInfo: json.data.storageInfo,
+        });
+      }
+      setCancelFeedback(
+        `${json.importedMembers ?? parsed.members.length} üye işletme ve mağaza verileri mevcut üyeliklerle birleştirilerek geri yüklendi.`
+      );
+      setTimeout(() => setCancelFeedback(null), 6000);
+    } catch {
+      setError('Yedek dosyası okunamadı. Lütfen geçerli bir .json yedek dosyası seçin.');
+    } finally {
+      setRestoring(false);
     }
   };
 
@@ -373,27 +491,99 @@ export function PlatformAdminView({ onLogoutSuccess }: PlatformAdminViewProps) {
       </header>
 
       <main className="flex-1 max-w-[1320px] w-full mx-auto px-4 sm:px-6 lg:px-8 py-7 space-y-6">
-        {/* Title & Refresh */}
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        {/* Title & Actions */}
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div>
             <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
               Üye İşletmeler ve Abonelik Yönetimi
             </h1>
             <p className="text-sm text-slate-500 mt-0.5">
-              Butik360 platformuna üye olan tüm işletmelerin bilgilerini görüntüleyin ve gerektiğinde üyeliklerini sonlandırın.
+              Butik360 platformuna üye olan tüm işletmelerin bilgilerini görüntüleyin, üyelikleri yönetin ve yedek alın.
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => void loadAdminOverview(true)}
-            disabled={refreshing}
-            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-sm font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg transition-colors self-start sm:self-auto"
-          >
-            <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
-            <span>Listeyi Yenile</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto">
+            <input
+              ref={restoreInputRef}
+              type="file"
+              accept="application/json,.json"
+              onChange={(e) => void handleRestoreFileChange(e)}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => void handleDownloadBackup()}
+              disabled={downloadingBackup}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-medium text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-lg transition-colors disabled:opacity-50"
+            >
+              <Download className="w-4 h-4" />
+              <span>{downloadingBackup ? 'Hazırlanıyor...' : 'Yedek İndir (.json)'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => restoreInputRef.current?.click()}
+              disabled={restoring}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg transition-colors disabled:opacity-50"
+            >
+              <Upload className="w-4 h-4" />
+              <span>{restoring ? 'Yükleniyor...' : 'Yedekten Geri Yükle'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void loadAdminOverview(true)}
+              disabled={refreshing}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg transition-colors"
+            >
+              <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
+              <span>Listeyi Yenile</span>
+            </button>
+          </div>
         </div>
+
+        {/* Persistence / Cloud Storage Status Banner */}
+        {data.storageInfo && (
+          <div
+            className={`rounded-xl border px-4 py-3 text-xs sm:text-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 ${
+              data.storageInfo.mode === 'memory-only'
+                ? 'bg-amber-50 border-amber-200 text-amber-900'
+                : 'bg-slate-900 border-slate-800 text-slate-100'
+            }`}
+          >
+            <div className="flex items-start sm:items-center gap-2.5">
+              <Database
+                className={`w-4 h-4 shrink-0 mt-0.5 sm:mt-0 ${
+                  data.storageInfo.mode === 'memory-only' ? 'text-amber-700' : 'text-teal-400'
+                }`}
+              />
+              <div>
+                <span className="font-semibold">
+                  {data.storageInfo.mode === 'cloud-kv'
+                    ? 'Bulut Kalıcı Depolama Aktif'
+                    : data.storageInfo.mode === 'persistent-disk'
+                      ? 'Kod Dışı Kalıcı Disk Depolaması Aktif'
+                      : 'Geçici Sunucu Belleği Modu'}
+                </span>
+                <span className="mx-1.5 opacity-60">·</span>
+                <span className="opacity-90">
+                  {data.storageInfo.mode === 'cloud-kv'
+                    ? 'Üyelikler ve mağaza verileri bulut veritabanında saklanır; kod güncellemelerinde ve yeni dağıtımlarda silinmez.'
+                    : data.storageInfo.mode === 'persistent-disk'
+                      ? 'Üyelikler kod klasörü dışında (~/.butik360-storage) saklanır; uygulama kodları güncellendiğinde mevcut üyelikler korunur.'
+                      : 'Bulut veritabanı bağlanmadığı için Vercel/Netlify üzerinde yeniden dağıtımda bellek sıfırlanabilir. Vercel/Netlify ayarlarına UPSTASH_REDIS_REST_URL veya KV_REST_API_URL ekleyerek tam kalıcılık sağlayabilirsiniz.'}
+                </span>
+              </div>
+            </div>
+            <span
+              className={`font-mono text-[11px] px-2 py-0.5 rounded shrink-0 self-start sm:self-auto ${
+                data.storageInfo.mode === 'memory-only'
+                  ? 'bg-amber-100 text-amber-800'
+                  : 'bg-slate-800 text-teal-300'
+              }`}
+            >
+              {data.storageInfo.locationLabel}
+            </span>
+          </div>
+        )}
 
         {error && (
           <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl px-4 py-3 text-sm">

@@ -24,16 +24,22 @@ import {
   createTenantOrder,
   createTenantReturn,
   deleteTenantProduct,
+  exportPlatformBackup,
   freezeCustomerMember,
   getCustomerMemberById,
   getPlatformAdminData,
+  getTenantChannelStatus,
   getTenantStore,
+  importPlatformBackup,
+  importTenantMessagesBatch,
   markTenantThreadRead,
   recordTenantMessage,
   registerCustomerMember,
   replyTenantMessage,
+  syncInstagramConversations,
   terminateCustomerMember,
   unfreezeCustomerMember,
+  updateTenantChannelConfig,
   updateTenantCustomer,
   updateTenantOrderPaymentStatus,
   updateTenantOrderStatus,
@@ -46,9 +52,11 @@ import type {
   ConversationStatus,
   Customer,
   MessageChannel,
+  MessageDirection,
   Order,
   OrderStatus,
   PaymentStatus,
+  PlatformBackupPayload,
   Product,
   ProductCostBreakdown,
   ReturnRequest,
@@ -87,13 +95,11 @@ function verifyMutationSecurity(req: ApiRequest): { ok: boolean; error?: string 
     return { ok: true };
   }
 
-  // Require custom header on mutating API calls to block cross-site HTML form CSRF
   const requestedWith = getHeader(req.headers, 'x-requested-with');
   if (requestedWith !== 'Butik360') {
     return { ok: false, error: 'Geçersiz istek başlığı.' };
   }
 
-  // Verify Origin against Host / X-Forwarded-Host when Origin is sent by a browser
   const origin = getHeader(req.headers, 'origin');
   if (origin) {
     try {
@@ -170,7 +176,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
     }
 
     const member = session.memberId
-      ? getCustomerMemberById(session.memberId)
+      ? await getCustomerMemberById(session.memberId)
       : null;
 
     if (!member || member.accountStatus === 'frozen') {
@@ -263,7 +269,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       instagramHandle?: string;
     };
 
-    const result = registerCustomerMember({
+    const result = await registerCustomerMember({
       businessName: body.businessName ? String(body.businessName) : undefined,
       fullName: String(body.fullName ?? ''),
       phone: String(body.phone ?? ''),
@@ -351,7 +357,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       };
     }
 
-    const memberRes = authenticateCustomerMember(username, password);
+    const memberRes = await authenticateCustomerMember(username, password);
     if (!memberRes.ok) {
       recordLoginFailure(req.clientIp);
       return { status: memberRes.status, body: { error: memberRes.error } };
@@ -408,7 +414,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       };
     }
 
-    const activeMember = getCustomerMemberById(session.memberId);
+    const activeMember = await getCustomerMemberById(session.memberId);
     if (!activeMember) {
       return {
         status: 401,
@@ -427,7 +433,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
     const tenantId = activeMember.id;
 
     if (pathname === '/api/workspace/store' && method === 'GET') {
-      return { status: 200, body: getTenantStore(tenantId) };
+      return { status: 200, body: await getTenantStore(tenantId) };
     }
 
     if (pathname === '/api/workspace/products' && method === 'POST') {
@@ -435,7 +441,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       if (!payload || !payload.name || typeof payload.salePrice !== 'number') {
         return { status: 400, body: { error: 'Geçersiz ürün verisi.' } };
       }
-      return { status: 201, body: addTenantProduct(tenantId, payload) };
+      return { status: 201, body: await addTenantProduct(tenantId, payload) };
     }
 
     const prodMatch = pathname.match(/^\/api\/workspace\/products\/([^/]+)$/);
@@ -446,10 +452,10 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
         if (!payload || payload.id !== productId) {
           return { status: 400, body: { error: 'Geçersiz ürün güncelleme isteği.' } };
         }
-        return { status: 200, body: updateTenantProduct(tenantId, payload) };
+        return { status: 200, body: await updateTenantProduct(tenantId, payload) };
       }
       if (method === 'DELETE') {
-        return { status: 200, body: deleteTenantProduct(tenantId, productId) };
+        return { status: 200, body: await deleteTenantProduct(tenantId, productId) };
       }
     }
 
@@ -466,7 +472,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       }
       return {
         status: 200,
-        body: adjustTenantVariantStock(tenantId, productId, variantId, delta),
+        body: await adjustTenantVariantStock(tenantId, productId, variantId, delta),
       };
     }
 
@@ -487,7 +493,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       }
       return {
         status: 200,
-        body: updateTenantProductCosts(
+        body: await updateTenantProductCosts(
           tenantId,
           productId,
           body.purchasePrice,
@@ -506,7 +512,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       if (!body || !body.customerName || !body.customerPhone || !Array.isArray(body.items)) {
         return { status: 400, body: { error: 'Geçersiz sipariş verisi.' } };
       }
-      return { status: 201, body: createTenantOrder(tenantId, body) };
+      return { status: 201, body: await createTenantOrder(tenantId, body) };
     }
 
     const orderStatusMatch = pathname.match(/^\/api\/workspace\/orders\/([^/]+)\/status$/);
@@ -516,7 +522,10 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       if (!body.status) {
         return { status: 400, body: { error: 'Geçersiz sipariş durumu.' } };
       }
-      return { status: 200, body: updateTenantOrderStatus(tenantId, orderId, body.status) };
+      return {
+        status: 200,
+        body: await updateTenantOrderStatus(tenantId, orderId, body.status),
+      };
     }
 
     const orderPayMatch = pathname.match(/^\/api\/workspace\/orders\/([^/]+)\/payment$/);
@@ -528,7 +537,11 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       }
       return {
         status: 200,
-        body: updateTenantOrderPaymentStatus(tenantId, orderId, body.paymentStatus),
+        body: await updateTenantOrderPaymentStatus(
+          tenantId,
+          orderId,
+          body.paymentStatus
+        ),
       };
     }
 
@@ -537,7 +550,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       if (!body || !body.orderId || !body.productId) {
         return { status: 400, body: { error: 'Geçersiz iade talebi verisi.' } };
       }
-      return { status: 201, body: createTenantReturn(tenantId, body) };
+      return { status: 201, body: await createTenantReturn(tenantId, body) };
     }
 
     const returnStatusMatch = pathname.match(
@@ -554,7 +567,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       }
       return {
         status: 200,
-        body: updateTenantReturnStatus(
+        body: await updateTenantReturnStatus(
           tenantId,
           returnId,
           body.status,
@@ -568,7 +581,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       if (!body || !body.name || !body.phone) {
         return { status: 400, body: { error: 'Müşteri adı ve telefonu zorunludur.' } };
       }
-      return { status: 201, body: addTenantCustomer(tenantId, body) };
+      return { status: 201, body: await addTenantCustomer(tenantId, body) };
     }
 
     const custMatch = pathname.match(/^\/api\/workspace\/customers\/([^/]+)$/);
@@ -578,7 +591,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       if (!body || body.id !== customerId) {
         return { status: 400, body: { error: 'Geçersiz müşteri verisi.' } };
       }
-      return { status: 200, body: updateTenantCustomer(tenantId, body) };
+      return { status: 200, body: await updateTenantCustomer(tenantId, body) };
     }
 
     if (pathname === '/api/workspace/messages/webhook-info' && method === 'GET') {
@@ -588,7 +601,77 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
           tenantId,
           webhookToken: generateTenantWebhookToken(tenantId),
           webhookPath: `/api/webhooks/messages/${encodeURIComponent(tenantId)}`,
+          channelStatus: await getTenantChannelStatus(tenantId),
         },
+      };
+    }
+
+    if (pathname === '/api/workspace/messages/channel-config' && method === 'POST') {
+      const body = (req.body ?? {}) as {
+        whatsappPhoneNumberId?: string;
+        whatsappAccessToken?: string;
+        instagramAccountId?: string;
+        instagramAccessToken?: string;
+        clearWhatsapp?: boolean;
+        clearInstagram?: boolean;
+      };
+      const status = await updateTenantChannelConfig(tenantId, body);
+      return { status: 200, body: { channelStatus: status } };
+    }
+
+    if (pathname === '/api/workspace/messages/sync-instagram' && method === 'POST') {
+      const syncRes = await syncInstagramConversations(tenantId);
+      if (!syncRes.ok) {
+        return { status: syncRes.status, body: { error: syncRes.error } };
+      }
+      return {
+        status: 200,
+        body: {
+          syncedThreads: syncRes.syncedThreads,
+          store: syncRes.store,
+        },
+      };
+    }
+
+    if (pathname === '/api/workspace/messages/import' && method === 'POST') {
+      const body = (req.body ?? {}) as {
+        channel?: string;
+        senderName?: string;
+        senderContact?: string;
+        items?: Array<{ direction?: string; text?: string; createdAt?: string }>;
+      };
+      const channel: MessageChannel | null =
+        body.channel === 'WhatsApp' || body.channel === 'Instagram'
+          ? body.channel
+          : null;
+      if (
+        !channel ||
+        !body.senderName?.trim() ||
+        !body.senderContact?.trim() ||
+        !Array.isArray(body.items) ||
+        body.items.length === 0
+      ) {
+        return {
+          status: 400,
+          body: { error: 'Aktarım için kanal, müşteri bilgisi ve en az bir mesaj gereklidir.' },
+        };
+      }
+      const cleanItems = body.items
+        .filter((it) => typeof it.text === 'string' && it.text.trim())
+        .map((it) => ({
+          direction: (it.direction === 'outgoing' ? 'outgoing' : 'incoming') as MessageDirection,
+          text: String(it.text),
+          createdAt: typeof it.createdAt === 'string' ? it.createdAt : undefined,
+        }));
+
+      return {
+        status: 201,
+        body: await importTenantMessagesBatch(tenantId, {
+          channel,
+          senderName: body.senderName,
+          senderContact: body.senderContact,
+          items: cleanItems,
+        }),
       };
     }
 
@@ -618,7 +701,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       const direction = body.direction === 'outgoing' ? 'outgoing' : 'incoming';
       return {
         status: 201,
-        body: recordTenantMessage(tenantId, {
+        body: await recordTenantMessage(tenantId, {
           channel,
           senderName: body.senderName,
           senderContact: body.senderContact,
@@ -637,7 +720,10 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       if (!body.text?.trim()) {
         return { status: 400, body: { error: 'Yanıt metni boş olamaz.' } };
       }
-      return { status: 200, body: replyTenantMessage(tenantId, threadId, body.text) };
+      return {
+        status: 200,
+        body: await replyTenantMessage(tenantId, threadId, body.text),
+      };
     }
 
     const msgReadMatch = pathname.match(
@@ -645,7 +731,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
     );
     if (msgReadMatch && method === 'PATCH') {
       const threadId = decodeURIComponent(msgReadMatch[1]);
-      return { status: 200, body: markTenantThreadRead(tenantId, threadId) };
+      return { status: 200, body: await markTenantThreadRead(tenantId, threadId) };
     }
 
     const msgStatusMatch = pathname.match(
@@ -666,7 +752,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       }
       return {
         status: 200,
-        body: updateTenantThreadStatus(
+        body: await updateTenantThreadStatus(
           tenantId,
           threadId,
           body.status,
@@ -682,7 +768,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
   const webhookMatch = pathname.match(/^\/api\/webhooks\/messages\/([^/]+)$/);
   if (webhookMatch) {
     const targetMemberId = decodeURIComponent(webhookMatch[1]);
-    const targetMember = getCustomerMemberById(targetMemberId);
+    const targetMember = await getCustomerMemberById(targetMemberId);
     if (!targetMember) {
       return { status: 404, body: { error: 'Hedef işletme bulunamadı.' } };
     }
@@ -721,7 +807,6 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
         text: string;
       }> = [];
 
-      // 1) Direct JSON format: { channel: 'WhatsApp' | 'Instagram', senderName, senderContact, text }
       if (
         (payload.channel === 'WhatsApp' || payload.channel === 'Instagram') &&
         typeof payload.text === 'string' &&
@@ -740,10 +825,8 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
           text: payload.text,
         });
       } else if (Array.isArray(payload.entry)) {
-        // 2) Meta WhatsApp Cloud API / Instagram Messaging Graph Webhook payload
         const objectType = String(payload.object ?? '');
         for (const entry of payload.entry as Array<Record<string, unknown>>) {
-          // Instagram DM messaging[] format
           if (Array.isArray(entry.messaging)) {
             for (const item of entry.messaging as Array<Record<string, unknown>>) {
               const sender = item.sender as { id?: string } | undefined;
@@ -751,14 +834,15 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
               if (message?.text) {
                 entriesToRecord.push({
                   channel: 'Instagram',
-                  senderName: sender?.id ? `IG Kullanıcı (${sender.id.slice(-4)})` : 'Instagram Müşterisi',
+                  senderName: sender?.id
+                    ? `IG Kullanıcı (${sender.id.slice(-4)})`
+                    : 'Instagram Müşterisi',
                   senderContact: sender?.id ? `@ig_${sender.id}` : '@instagram_dm',
                   text: message.text,
                 });
               }
             }
           }
-          // WhatsApp Cloud API changes[] format
           if (Array.isArray(entry.changes)) {
             for (const ch of entry.changes as Array<Record<string, unknown>>) {
               const value = (ch.value ?? {}) as Record<string, unknown>;
@@ -773,8 +857,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
                   const bodyText = textObj?.body;
                   if (bodyText) {
                     entriesToRecord.push({
-                      channel:
-                        objectType === 'instagram' ? 'Instagram' : 'WhatsApp',
+                      channel: objectType === 'instagram' ? 'Instagram' : 'WhatsApp',
                       senderName: firstProfile?.name || from || 'WhatsApp Müşterisi',
                       senderContact: from || 'WhatsApp',
                       text: bodyText,
@@ -795,7 +878,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       }
 
       for (const item of entriesToRecord) {
-        recordTenantMessage(targetMemberId, {
+        await recordTenantMessage(targetMemberId, {
           ...item,
           direction: 'incoming',
         });
@@ -821,7 +904,28 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
     }
 
     if (pathname === '/api/admin/overview' && method === 'GET') {
-      return { status: 200, body: getPlatformAdminData() };
+      return { status: 200, body: await getPlatformAdminData() };
+    }
+
+    if (pathname === '/api/admin/backup' && method === 'GET') {
+      return { status: 200, body: await exportPlatformBackup() };
+    }
+
+    if (pathname === '/api/admin/restore' && method === 'POST') {
+      const body = (req.body ?? {}) as {
+        backup?: Partial<PlatformBackupPayload>;
+        mode?: 'merge' | 'replace';
+      };
+      const payload = body.backup ?? (body as unknown as Partial<PlatformBackupPayload>);
+      const mode = body.mode === 'replace' ? 'replace' : 'merge';
+      const res = await importPlatformBackup(payload, mode);
+      if (!res.ok) {
+        return { status: res.status, body: { error: res.error } };
+      }
+      return {
+        status: 200,
+        body: { importedMembers: res.importedMembers, data: res.data },
+      };
     }
 
     const freezeMatch = pathname.match(
@@ -831,7 +935,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       const memberId = decodeURIComponent(freezeMatch[1]);
       const body = (req.body ?? {}) as { reason?: string };
       const reason = typeof body.reason === 'string' ? body.reason : undefined;
-      const res = freezeCustomerMember(memberId, reason);
+      const res = await freezeCustomerMember(memberId, reason);
       if (!res.ok) {
         return { status: res.status, body: { error: res.error } };
       }
@@ -843,7 +947,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
     );
     if (unfreezeMatch && method === 'POST') {
       const memberId = decodeURIComponent(unfreezeMatch[1]);
-      const res = unfreezeCustomerMember(memberId);
+      const res = await unfreezeCustomerMember(memberId);
       if (!res.ok) {
         return { status: res.status, body: { error: res.error } };
       }
@@ -855,7 +959,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       const memberId = decodeURIComponent(memberMatch[1]);
       const body = (req.body ?? {}) as { reason?: string };
       const reason = typeof body.reason === 'string' ? body.reason : undefined;
-      const res = terminateCustomerMember(memberId, reason);
+      const res = await terminateCustomerMember(memberId, reason);
       if (!res.ok) {
         return { status: res.status, body: { error: res.error } };
       }

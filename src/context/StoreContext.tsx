@@ -12,6 +12,7 @@ import {
   ProductCostBreakdown,
   ReturnRequest,
   ReturnStatus,
+  TenantChannelStatus,
 } from '../types/butikos';
 import { useAuth } from './AuthContext';
 
@@ -27,6 +28,7 @@ export interface WebhookConnectionInfo {
   tenantId: string;
   webhookToken: string;
   webhookPath: string;
+  channelStatus?: TenantChannelStatus;
 }
 
 interface StoreContextValue extends ButikosStoreData {
@@ -65,6 +67,12 @@ interface StoreContextValue extends ButikosStoreData {
     text: string;
     direction?: MessageDirection;
   }) => Promise<boolean>;
+  importMessagesBatch: (input: {
+    channel: MessageChannel;
+    senderName: string;
+    senderContact: string;
+    items: Array<{ direction: MessageDirection; text: string; createdAt?: string }>;
+  }) => Promise<boolean>;
   replyToThread: (threadId: string, text: string) => Promise<boolean>;
   markThreadRead: (threadId: string) => void;
   updateThreadStatus: (
@@ -73,6 +81,19 @@ interface StoreContextValue extends ButikosStoreData {
     linkedOrderNo?: string
   ) => void;
   fetchWebhookInfo: () => Promise<WebhookConnectionInfo | null>;
+  saveChannelConfig: (input: {
+    whatsappPhoneNumberId?: string;
+    whatsappAccessToken?: string;
+    instagramAccountId?: string;
+    instagramAccessToken?: string;
+    clearWhatsapp?: boolean;
+    clearInstagram?: boolean;
+  }) => Promise<TenantChannelStatus | null>;
+  syncInstagramMessages: () => Promise<{
+    ok: boolean;
+    syncedThreads?: number;
+    error?: string;
+  }>;
 }
 
 const StoreContext = createContext<StoreContextValue | null>(null);
@@ -263,6 +284,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     return mutateWorkspace('/api/workspace/messages', 'POST', input);
   };
 
+  const importMessagesBatch: StoreContextValue['importMessagesBatch'] = (input) => {
+    return mutateWorkspace('/api/workspace/messages/import', 'POST', input);
+  };
+
   const replyToThread: StoreContextValue['replyToThread'] = (threadId, text) => {
     return mutateWorkspace(
       `/api/workspace/messages/${encodeURIComponent(threadId)}/reply`,
@@ -304,6 +329,59 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const saveChannelConfig: StoreContextValue['saveChannelConfig'] = useCallback(
+    async (input) => {
+      try {
+        const res = await fetch('/api/workspace/messages/channel-config', {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'Butik360',
+          },
+          body: JSON.stringify(input),
+        });
+        if (!res.ok) return null;
+        const json = (await res.json()) as { channelStatus?: TenantChannelStatus };
+        return json.channelStatus ?? null;
+      } catch {
+        return null;
+      }
+    },
+    []
+  );
+
+  const syncInstagramMessages: StoreContextValue['syncInstagramMessages'] =
+    useCallback(async () => {
+      try {
+        const res = await fetch('/api/workspace/messages/sync-instagram', {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'Butik360',
+          },
+        });
+        const json = (await res.json()) as {
+          syncedThreads?: number;
+          store?: Partial<ButikosStoreData>;
+          error?: string;
+        };
+        if (!res.ok) {
+          return {
+            ok: false,
+            error: json.error || 'Instagram mesajları senkronize edilemedi.',
+          };
+        }
+        if (json.store) {
+          setData(normalizeStorePayload(json.store));
+        }
+        return { ok: true, syncedThreads: json.syncedThreads ?? 0 };
+      } catch {
+        return { ok: false, error: 'Sunucu bağlantısı kurulamadı.' };
+      }
+    }, []);
+
   return (
     <StoreContext.Provider
       value={{
@@ -324,10 +402,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         addCustomer,
         updateCustomer,
         recordMessage,
+        importMessagesBatch,
         replyToThread,
         markThreadRead,
         updateThreadStatus,
         fetchWebhookInfo,
+        saveChannelConfig,
+        syncInstagramMessages,
       }}
     >
       {children}

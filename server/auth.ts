@@ -1,6 +1,9 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { getPersistentDataDir, isWritableEnv } from './storage.ts';
+
+export { isWritableEnv };
 
 export const AUTHORIZED_ADMIN_USERNAME = (
   process.env.ADMIN_USERNAME?.trim().toLowerCase() || 'atadnmz'
@@ -30,25 +33,8 @@ export interface SessionPayload {
 const revokedTokenIds = new Set<string>();
 const rateLimitMap = new Map<string, { failures: number; resetAt: number }>();
 
-function getDataDir(): string {
-  return path.resolve(process.cwd(), '.butik360-data');
-}
-
 function getCredentialFilePath(): string {
-  return path.join(getDataDir(), 'admin-auth.json');
-}
-
-export function isWritableEnv(): boolean {
-  // Serverless runtimes (Vercel, Netlify, AWS Lambda) have read-only project root
-  if (
-    process.env.VERCEL === '1' ||
-    Boolean(process.env.VERCEL_ENV) ||
-    process.env.NETLIFY === 'true' ||
-    Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME)
-  ) {
-    return false;
-  }
-  return true;
+  return path.join(getPersistentDataDir(), 'admin-auth.json');
 }
 
 function getSessionSecret(): string {
@@ -106,7 +92,7 @@ function readStoredCredential(): StoredAdminCredential | null {
 function writeStoredCredential(passwordHash: string): boolean {
   if (!isWritableEnv()) return false;
   try {
-    const dir = getDataDir();
+    const dir = getPersistentDataDir();
     fs.mkdirSync(dir, { recursive: true });
     const payload: StoredAdminCredential = {
       username: AUTHORIZED_ADMIN_USERNAME,

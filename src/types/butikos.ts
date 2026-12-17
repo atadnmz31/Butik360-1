@@ -25,12 +25,22 @@ export type ReturnStatus =
 export type MessageChannel = 'WhatsApp' | 'Instagram';
 export type MessageDirection = 'incoming' | 'outgoing';
 export type ConversationStatus = 'Açık' | 'Siparişe Dönüştü' | 'Arşivlendi';
+export type MessageDeliveryStatus = 'saved' | 'sent_api' | 'manual_bridge' | 'failed';
 
 export interface InboxMessageItem {
   id: string;
   direction: MessageDirection;
   text: string;
+  deliveryStatus?: MessageDeliveryStatus;
+  deliveryError?: string;
   createdAt: string;
+}
+
+export interface TenantChannelStatus {
+  whatsappConfigured: boolean;
+  whatsappPhoneNumberId?: string;
+  instagramConfigured: boolean;
+  instagramAccountId?: string;
 }
 
 export interface ConversationThread {
@@ -191,6 +201,18 @@ export interface CancelledMemberInfo {
 export interface PlatformAdminData {
   members: AdminMemberWithUsage[];
   cancelledMembers: CancelledMemberInfo[];
+  storageInfo?: {
+    mode: 'cloud-kv' | 'persistent-disk' | 'memory-only';
+    locationLabel: string;
+  };
+}
+
+export interface PlatformBackupPayload {
+  version: 1;
+  exportedAt: string;
+  members: MemberAccount[];
+  cancelledMembers: CancelledMemberInfo[];
+  tenants: Record<string, ButikosStoreData>;
 }
 
 export interface ButikosStoreData {
