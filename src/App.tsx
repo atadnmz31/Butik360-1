@@ -1,14 +1,15 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { AdminLoginView } from './components/AdminLoginView';
-import { CustomerPortalView } from './components/CustomerPortalView';
 import { Layout } from './components/Layout';
 import { NewOrderModal } from './components/NewOrderModal';
 import { OrderDetailModal } from './components/OrderDetailModal';
 import { PageSkeleton } from './components/PageSkeleton';
+import { PlatformAdminView } from './components/PlatformAdminView';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { StoreProvider, useStore } from './context/StoreContext';
 import { NavSection, Order } from './types/butikos';
 import {
+  ADMIN_ROUTE,
   AppViewMode,
   PUBLIC_ROUTES,
   ROUTES,
@@ -51,17 +52,17 @@ function setMetaTag(
   el.setAttribute('content', content);
 }
 
-function AdminWorkspace({
+function BoutiqueWorkspace({
   activeSection,
-  onNavigateAdmin,
+  onNavigateWorkspace,
   onLogoutSuccess,
 }: {
   activeSection: NavSection;
-  onNavigateAdmin: (section: NavSection) => void;
+  onNavigateWorkspace: (section: NavSection) => void;
   onLogoutSuccess: () => void;
 }) {
-  const { username, logout } = useAuth();
-  const { products, returns, storeLoading, storeError, reloadStore } = useStore();
+  const { username, businessName, fullName, logout } = useAuth();
+  const { products, orders, returns, storeLoading, storeError, reloadStore } = useStore();
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
 
   const [quickNewOrderModal, setQuickNewOrderModal] = useState(false);
@@ -78,6 +79,11 @@ function AdminWorkspace({
         0
       ),
     [products]
+  );
+
+  const preparingOrdersCount = useMemo(
+    () => orders.filter((o) => o.status === 'Hazırlanıyor').length,
+    [orders]
   );
 
   const pendingReturnsCount = useMemo(
@@ -118,11 +124,13 @@ function AdminWorkspace({
   return (
     <Layout
       activeSection={activeSection}
-      onNavigate={onNavigateAdmin}
+      onNavigate={onNavigateWorkspace}
       lowStockCount={lowStockCount}
+      preparingOrdersCount={preparingOrdersCount}
       pendingReturnsCount={pendingReturnsCount}
       primaryActionLabel={primaryActionLabel}
       onPrimaryAction={handlePrimaryAction}
+      storeName={businessName || fullName}
       adminEmail={username}
       onLogout={handleLogout}
     >
@@ -143,7 +151,7 @@ function AdminWorkspace({
         <Suspense fallback={<PageSkeleton />}>
           {activeSection === 'dashboard' && (
             <DashboardView
-              onNavigate={onNavigateAdmin}
+              onNavigate={onNavigateWorkspace}
               onSelectOrder={setSelectedOrder}
             />
           )}
@@ -193,7 +201,7 @@ function AdminWorkspace({
           onCreateReturnFromOrder={(ord) => {
             setSelectedOrder(null);
             setReturnSourceOrder(ord);
-            onNavigateAdmin('returns');
+            onNavigateWorkspace('returns');
             setTriggerCreateReturn(true);
           }}
         />
@@ -227,43 +235,43 @@ function Butik360Router() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  // Remember requested admin section if unauthenticated visitor visits /yonetici*
+  // Remember requested boutique workspace section if visitor lands on /panel* before logging in
   useEffect(() => {
-    if (!loading && (!authenticated || role !== 'admin') && routeMode.kind === 'admin') {
+    if (!loading && (!authenticated || role !== 'customer') && routeMode.kind === 'workspace') {
       setPostLoginSection(routeMode.section);
     }
   }, [loading, authenticated, role, routeMode]);
 
-  // Strict role enforcement on routes:
-  // - Admin routes require authenticated === true && role === 'admin'
-  // - Customer portal requires authenticated === true && role === 'customer'
-  // - Unauthenticated visitors always land on unified login / register screen
+  // Strict SaaS role enforcement on routes:
+  // - /yonetici requires authenticated === true && role === 'admin' (platform owner atadnmz)
+  // - /panel* requires authenticated === true && role === 'customer' (registered boutique businesses)
+  // - Unauthenticated visitors land on unified login / register screen
   const effectiveMode: AppViewMode = useMemo(() => {
     if (routeMode.kind === 'admin') {
       if (!authenticated) {
         return { kind: 'login', initialMode: 'login' };
       }
       if (role !== 'admin') {
-        return { kind: 'customer' };
+        return { kind: 'workspace', section: postLoginSection };
       }
-      return routeMode;
+      return { kind: 'admin' };
     }
 
-    if (routeMode.kind === 'customer') {
+    if (routeMode.kind === 'workspace') {
       if (!authenticated) {
         return { kind: 'login', initialMode: 'login' };
       }
       if (role === 'admin') {
-        return { kind: 'admin', section: postLoginSection };
+        return { kind: 'admin' };
       }
       return routeMode;
     }
 
     if (routeMode.kind === 'login' && authenticated) {
       if (role === 'admin') {
-        return { kind: 'admin', section: postLoginSection };
+        return { kind: 'admin' };
       }
-      return { kind: 'customer' };
+      return { kind: 'workspace', section: postLoginSection };
     }
 
     return routeMode;
@@ -273,9 +281,9 @@ function Butik360Router() {
   useEffect(() => {
     const meta =
       effectiveMode.kind === 'admin'
-        ? ROUTES[effectiveMode.section]
-        : effectiveMode.kind === 'customer'
-          ? PUBLIC_ROUTES.customer
+        ? ADMIN_ROUTE
+        : effectiveMode.kind === 'workspace'
+          ? ROUTES[effectiveMode.section]
           : effectiveMode.initialMode === 'register'
             ? PUBLIC_ROUTES.register
             : PUBLIC_ROUTES.login;
@@ -318,11 +326,21 @@ function Butik360Router() {
 
   if (effectiveMode.kind === 'admin' && authenticated && role === 'admin') {
     return (
+      <PlatformAdminView
+        onLogoutSuccess={() => {
+          navigateToPath({ kind: 'login', initialMode: 'login' }, '/');
+        }}
+      />
+    );
+  }
+
+  if (effectiveMode.kind === 'workspace' && authenticated && role === 'customer') {
+    return (
       <StoreProvider>
-        <AdminWorkspace
+        <BoutiqueWorkspace
           activeSection={effectiveMode.section}
-          onNavigateAdmin={(sec) =>
-            navigateToPath({ kind: 'admin', section: sec }, ROUTES[sec].path)
+          onNavigateWorkspace={(sec) =>
+            navigateToPath({ kind: 'workspace', section: sec }, ROUTES[sec].path)
           }
           onLogoutSuccess={() => {
             setPostLoginSection('dashboard');
@@ -330,16 +348,6 @@ function Butik360Router() {
           }}
         />
       </StoreProvider>
-    );
-  }
-
-  if (effectiveMode.kind === 'customer' && authenticated && role === 'customer') {
-    return (
-      <CustomerPortalView
-        onLogoutSuccess={() => {
-          navigateToPath({ kind: 'login', initialMode: 'login' }, '/');
-        }}
-      />
     );
   }
 
@@ -351,10 +359,10 @@ function Butik360Router() {
       initialMode={initialLoginMode}
       onLoginSuccess={(loggedInRole) => {
         if (loggedInRole === 'admin') {
-          const target = postLoginSection || 'dashboard';
-          navigateToPath({ kind: 'admin', section: target }, ROUTES[target].path);
+          navigateToPath({ kind: 'admin' }, ADMIN_ROUTE.path);
         } else {
-          navigateToPath({ kind: 'customer' }, PUBLIC_ROUTES.customer.path);
+          const target = postLoginSection || 'dashboard';
+          navigateToPath({ kind: 'workspace', section: target }, ROUTES[target].path);
         }
       }}
     />

@@ -15,29 +15,24 @@ import {
   verifySessionToken,
 } from './auth.ts';
 import {
-  addAdminCustomer,
-  addAdminProduct,
-  adjustAdminVariantStock,
+  addTenantCustomer,
+  addTenantProduct,
+  adjustTenantVariantStock,
   authenticateCustomerMember,
-  createAdminOrder,
-  createAdminReturn,
-  createCustomerOrder,
-  createCustomerReturn,
-  deleteAdminProduct,
-  getAdminStore,
+  createTenantOrder,
+  createTenantReturn,
+  deleteTenantProduct,
   getCustomerMemberById,
-  getCustomerProducts,
-  getOrdersForMember,
+  getPlatformAdminData,
+  getTenantStore,
   registerCustomerMember,
   terminateCustomerMember,
-  trackPublicOrder,
-  updateAdminCustomer,
-  updateAdminOrderPaymentStatus,
-  updateAdminOrderStatus,
-  updateAdminProduct,
-  updateAdminProductCosts,
-  updateAdminReturnStatus,
-  updateCustomerProfile,
+  updateTenantCustomer,
+  updateTenantOrderPaymentStatus,
+  updateTenantOrderStatus,
+  updateTenantProduct,
+  updateTenantProductCosts,
+  updateTenantReturnStatus,
 } from './store.ts';
 import type {
   Customer,
@@ -108,7 +103,6 @@ function verifyMutationSecurity(req: ApiRequest): { ok: boolean; error?: string 
 }
 
 function normalizePathname(rawPathname: string): string {
-  // Support /api/..., /.netlify/functions/api/..., and Vercel rewrites
   let clean = rawPathname.split('?')[0] || '/';
   if (clean.startsWith('/.netlify/functions/api')) {
     clean = '/api' + clean.slice('/.netlify/functions/api'.length);
@@ -149,7 +143,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
           authenticated: true,
           role: 'admin',
           username: session.sub,
-          fullName: 'Butik360 Yöneticisi',
+          fullName: 'Butik360 Platform Yöneticisi',
           setupRequired: false,
           envMissing: false,
         },
@@ -180,6 +174,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
         authenticated: true,
         role: 'customer',
         username: member.username,
+        businessName: member.businessName,
         fullName: member.fullName,
         phone: member.phone,
         city: member.city,
@@ -214,7 +209,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
     const token = createSessionToken({
       username: AUTHORIZED_ADMIN_USERNAME,
       role: 'admin',
-      fullName: 'Butik360 Yöneticisi',
+      fullName: 'Butik360 Platform Yöneticisi',
     });
     return {
       status: 200,
@@ -225,7 +220,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
         authenticated: true,
         role: 'admin',
         username: AUTHORIZED_ADMIN_USERNAME,
-        fullName: 'Butik360 Yöneticisi',
+        fullName: 'Butik360 Platform Yöneticisi',
       },
     };
   }
@@ -240,6 +235,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
     }
 
     const body = (req.body ?? {}) as {
+      businessName?: string;
       fullName?: string;
       phone?: string;
       username?: string;
@@ -249,6 +245,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
     };
 
     const result = registerCustomerMember({
+      businessName: body.businessName ? String(body.businessName) : undefined,
       fullName: String(body.fullName ?? ''),
       phone: String(body.phone ?? ''),
       username: String(body.username ?? ''),
@@ -277,6 +274,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
         authenticated: true,
         role: 'customer',
         username: result.member.username,
+        businessName: result.member.businessName,
         fullName: result.member.fullName,
         phone: result.member.phone,
         city: result.member.city,
@@ -307,8 +305,6 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       };
     }
 
-    // Unified login: route authorized admin username to admin verification,
-    // all other usernames to registered customer member verification.
     if (username === AUTHORIZED_ADMIN_USERNAME) {
       const adminRes = verifyAdminCredentials(username, password);
       if (!adminRes.ok) {
@@ -320,7 +316,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       const token = createSessionToken({
         username: AUTHORIZED_ADMIN_USERNAME,
         role: 'admin',
-        fullName: 'Butik360 Yöneticisi',
+        fullName: 'Butik360 Platform Yöneticisi',
       });
       return {
         status: 200,
@@ -331,7 +327,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
           authenticated: true,
           role: 'admin',
           username: AUTHORIZED_ADMIN_USERNAME,
-          fullName: 'Butik360 Yöneticisi',
+          fullName: 'Butik360 Platform Yöneticisi',
         },
       };
     }
@@ -358,6 +354,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
         authenticated: true,
         role: 'customer',
         username: memberRes.member.username,
+        businessName: memberRes.member.businessName,
         fullName: memberRes.member.fullName,
         phone: memberRes.member.phone,
         city: memberRes.member.city,
@@ -377,233 +374,65 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
     };
   }
 
-  // ------------------ AUTHENTICATED CUSTOMER PORTAL ROUTES ------------------
-  if (pathname === '/api/customer/products' && method === 'GET') {
-    if (!session || session.role !== 'customer' || !session.memberId) {
-      return {
-        status: 401,
-        body: { error: 'Ürünleri görüntülemek için üye girişi yapın.' },
-      };
-    }
-    const activeMember = getCustomerMemberById(session.memberId);
-    if (!activeMember) {
-      return {
-        status: 401,
-        headers: { 'Set-Cookie': buildClearSessionCookieHeader(req.isHttps) },
-        body: { error: 'Üyeliğiniz sonlandırılmıştır.' },
-      };
-    }
-    return {
-      status: 200,
-      body: { products: getCustomerProducts() },
-    };
-  }
-
-  if (pathname === '/api/customer/orders' && method === 'GET') {
-    if (!session || session.role !== 'customer' || !session.memberId) {
-      return {
-        status: 401,
-        body: { error: 'Sipariş geçmişinizi görmek için üye girişi yapın.' },
-      };
-    }
-    const activeMember = getCustomerMemberById(session.memberId);
-    if (!activeMember) {
-      return {
-        status: 401,
-        headers: {
-          'Set-Cookie': buildClearSessionCookieHeader(req.isHttps),
-        },
-        body: { error: 'Üyeliğiniz sonlandırılmıştır.' },
-      };
-    }
-    return {
-      status: 200,
-      body: { orders: getOrdersForMember(session.memberId) },
-    };
-  }
-
-  if (pathname === '/api/customer/orders' && method === 'POST') {
-    if (!session || session.role !== 'customer' || !session.memberId) {
-      return {
-        status: 401,
-        body: { error: 'Sipariş vermek için üye girişi yapmanız gerekir.' },
-      };
-    }
-    const activeMember = getCustomerMemberById(session.memberId);
-    if (!activeMember) {
-      return {
-        status: 401,
-        headers: { 'Set-Cookie': buildClearSessionCookieHeader(req.isHttps) },
-        body: { error: 'Üyeliğiniz sonlandırılmıştır.' },
-      };
-    }
-    const body = (req.body ?? {}) as {
-      items?: Array<{ productId: string; variantId: string; quantity: number }>;
-      paymentMethod?: 'Kapıda Ödeme' | 'Havale / EFT';
-      notes?: string;
-    };
-    const res = createCustomerOrder(session.memberId, {
-      items: Array.isArray(body.items) ? body.items : [],
-      paymentMethod: body.paymentMethod,
-      notes: typeof body.notes === 'string' ? body.notes : undefined,
-    });
-    if (!res.ok) {
-      return { status: res.status, body: { error: res.error } };
-    }
-    return { status: 201, body: { order: res.order } };
-  }
-
-  if (pathname === '/api/customer/returns' && method === 'POST') {
-    if (!session || session.role !== 'customer' || !session.memberId) {
-      return {
-        status: 401,
-        body: { error: 'İade talebi oluşturmak için üye girişi yapmanız gerekir.' },
-      };
-    }
-    const activeMember = getCustomerMemberById(session.memberId);
-    if (!activeMember) {
-      return {
-        status: 401,
-        headers: { 'Set-Cookie': buildClearSessionCookieHeader(req.isHttps) },
-        body: { error: 'Üyeliğiniz sonlandırılmıştır.' },
-      };
-    }
-    const body = (req.body ?? {}) as {
-      orderId?: string;
-      productId?: string;
-      variantId?: string;
-      quantity?: number;
-      reason?: string;
-    };
-    const res = createCustomerReturn(session.memberId, {
-      orderId: String(body.orderId ?? ''),
-      productId: String(body.productId ?? ''),
-      variantId: String(body.variantId ?? ''),
-      quantity: Number(body.quantity ?? 1),
-      reason: String(body.reason ?? ''),
-    });
-    if (!res.ok) {
-      return { status: res.status, body: { error: res.error } };
-    }
-    return { status: 201, body: { returnNo: res.returnNo } };
-  }
-
-  if (pathname === '/api/customer/profile' && method === 'PATCH') {
-    if (!session || session.role !== 'customer' || !session.memberId) {
-      return {
-        status: 401,
-        body: { error: 'Profil bilgilerinizi güncellemek için üye girişi yapın.' },
-      };
-    }
-    const activeMember = getCustomerMemberById(session.memberId);
-    if (!activeMember) {
-      return {
-        status: 401,
-        headers: { 'Set-Cookie': buildClearSessionCookieHeader(req.isHttps) },
-        body: { error: 'Üyeliğiniz sonlandırılmıştır.' },
-      };
-    }
-    const body = (req.body ?? {}) as {
-      fullName?: string;
-      phone?: string;
-      city?: string;
-      instagramHandle?: string;
-    };
-    const res = updateCustomerProfile(session.memberId, {
-      fullName: String(body.fullName ?? ''),
-      phone: String(body.phone ?? ''),
-      city: typeof body.city === 'string' ? body.city : undefined,
-      instagramHandle:
-        typeof body.instagramHandle === 'string' ? body.instagramHandle : undefined,
-    });
-    if (!res.ok) {
-      return { status: res.status, body: { error: res.error } };
-    }
-    return { status: 200, body: { member: res.member } };
-  }
-
-  if (pathname === '/api/customer/track-order' && method === 'POST') {
+  // ------------------ SUBSCRIBED BOUTIQUE WORKSPACE ROUTES ------------------
+  if (pathname.startsWith('/api/workspace/')) {
     if (!session) {
       return {
         status: 401,
-        body: { error: 'Sipariş sorgulamak için giriş yapmanız gerekir.' },
+        body: { error: 'Yetkisiz erişim. Lütfen oturum açın.' },
       };
     }
-    if (
-      session.role === 'customer' &&
-      (!session.memberId || !getCustomerMemberById(session.memberId))
-    ) {
-      return {
-        status: 401,
-        headers: {
-          'Set-Cookie': buildClearSessionCookieHeader(req.isHttps),
-        },
-        body: { error: 'Üyeliğiniz sonlandırılmıştır.' },
-      };
-    }
-    const body = (req.body ?? {}) as { orderNo?: string; phone?: string };
-    const tracked = trackPublicOrder(
-      String(body.orderNo ?? ''),
-      String(body.phone ?? '')
-    );
-    if (!tracked) {
-      return {
-        status: 404,
-        body: {
-          error: 'Sipariş numarası ve telefon numarası ile eşleşen sipariş bulunamadı.',
-        },
-      };
-    }
-    return { status: 200, body: { order: tracked } };
-  }
-
-  // ------------------ PROTECTED ADMIN ROUTES ------------------
-  if (pathname.startsWith('/api/admin/')) {
-    if (!session) {
-      return {
-        status: 401,
-        body: { error: 'Yetkisiz erişim. Yönetici oturumu gerekli.' },
-      };
-    }
-    if (session.role !== 'admin' || session.sub !== AUTHORIZED_ADMIN_USERNAME) {
+    if (session.role !== 'customer' || !session.memberId) {
       return {
         status: 403,
-        body: { error: 'Bu alana yalnızca yetkili yönetici erişebilir.' },
+        body: { error: 'Bu alan üye işletme hesaplarına özeldir.' },
       };
     }
 
-    if (pathname === '/api/admin/store' && method === 'GET') {
-      return { status: 200, body: getAdminStore() };
+    const activeMember = getCustomerMemberById(session.memberId);
+    if (!activeMember) {
+      return {
+        status: 401,
+        headers: { 'Set-Cookie': buildClearSessionCookieHeader(req.isHttps) },
+        body: { error: 'Üyeliğiniz sonlandırılmıştır.' },
+      };
     }
 
-    if (pathname === '/api/admin/products' && method === 'POST') {
+    const tenantId = activeMember.id;
+
+    if (pathname === '/api/workspace/store' && method === 'GET') {
+      return { status: 200, body: getTenantStore(tenantId) };
+    }
+
+    if (pathname === '/api/workspace/products' && method === 'POST') {
       const payload = req.body as Omit<Product, 'id' | 'createdAt'>;
       if (!payload || !payload.name || typeof payload.salePrice !== 'number') {
         return { status: 400, body: { error: 'Geçersiz ürün verisi.' } };
       }
-      return { status: 201, body: addAdminProduct(payload) };
+      return { status: 201, body: addTenantProduct(tenantId, payload) };
     }
 
-    const prodMatch = pathname.match(/^\/api\/admin\/products\/([^/]+)$/);
+    const prodMatch = pathname.match(/^\/api\/workspace\/products\/([^/]+)$/);
     if (prodMatch) {
-      const productId = prodMatch[1];
+      const productId = decodeURIComponent(prodMatch[1]);
       if (method === 'PUT') {
         const payload = req.body as Product;
         if (!payload || payload.id !== productId) {
           return { status: 400, body: { error: 'Geçersiz ürün güncelleme isteği.' } };
         }
-        return { status: 200, body: updateAdminProduct(payload) };
+        return { status: 200, body: updateTenantProduct(tenantId, payload) };
       }
       if (method === 'DELETE') {
-        return { status: 200, body: deleteAdminProduct(productId) };
+        return { status: 200, body: deleteTenantProduct(tenantId, productId) };
       }
     }
 
     const stockMatch = pathname.match(
-      /^\/api\/admin\/products\/([^/]+)\/variants\/([^/]+)\/stock$/
+      /^\/api\/workspace\/products\/([^/]+)\/variants\/([^/]+)\/stock$/
     );
     if (stockMatch && method === 'PATCH') {
-      const [, productId, variantId] = stockMatch;
+      const productId = decodeURIComponent(stockMatch[1]);
+      const variantId = decodeURIComponent(stockMatch[2]);
       const body = (req.body ?? {}) as { delta?: number };
       const delta = Number(body.delta);
       if (!Number.isFinite(delta)) {
@@ -611,13 +440,13 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       }
       return {
         status: 200,
-        body: adjustAdminVariantStock(productId, variantId, delta),
+        body: adjustTenantVariantStock(tenantId, productId, variantId, delta),
       };
     }
 
-    const costMatch = pathname.match(/^\/api\/admin\/products\/([^/]+)\/costs$/);
+    const costMatch = pathname.match(/^\/api\/workspace\/products\/([^/]+)\/costs$/);
     if (costMatch && method === 'PATCH') {
-      const productId = costMatch[1];
+      const productId = decodeURIComponent(costMatch[1]);
       const body = (req.body ?? {}) as {
         purchasePrice?: number;
         salePrice?: number;
@@ -632,7 +461,8 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       }
       return {
         status: 200,
-        body: updateAdminProductCosts(
+        body: updateTenantProductCosts(
+          tenantId,
           productId,
           body.purchasePrice,
           body.salePrice,
@@ -641,7 +471,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       };
     }
 
-    if (pathname === '/api/admin/orders' && method === 'POST') {
+    if (pathname === '/api/workspace/orders' && method === 'POST') {
       const body = req.body as Omit<Order, 'id' | 'orderNo' | 'createdAt' | 'customerId'> & {
         customerId?: string;
         instagramHandle?: string;
@@ -650,43 +480,45 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       if (!body || !body.customerName || !body.customerPhone || !Array.isArray(body.items)) {
         return { status: 400, body: { error: 'Geçersiz sipariş verisi.' } };
       }
-      return { status: 201, body: createAdminOrder(body) };
+      return { status: 201, body: createTenantOrder(tenantId, body) };
     }
 
-    const orderStatusMatch = pathname.match(/^\/api\/admin\/orders\/([^/]+)\/status$/);
+    const orderStatusMatch = pathname.match(/^\/api\/workspace\/orders\/([^/]+)\/status$/);
     if (orderStatusMatch && method === 'PATCH') {
-      const orderId = orderStatusMatch[1];
+      const orderId = decodeURIComponent(orderStatusMatch[1]);
       const body = (req.body ?? {}) as { status?: OrderStatus };
       if (!body.status) {
         return { status: 400, body: { error: 'Geçersiz sipariş durumu.' } };
       }
-      return { status: 200, body: updateAdminOrderStatus(orderId, body.status) };
+      return { status: 200, body: updateTenantOrderStatus(tenantId, orderId, body.status) };
     }
 
-    const orderPayMatch = pathname.match(/^\/api\/admin\/orders\/([^/]+)\/payment$/);
+    const orderPayMatch = pathname.match(/^\/api\/workspace\/orders\/([^/]+)\/payment$/);
     if (orderPayMatch && method === 'PATCH') {
-      const orderId = orderPayMatch[1];
+      const orderId = decodeURIComponent(orderPayMatch[1]);
       const body = (req.body ?? {}) as { paymentStatus?: PaymentStatus };
       if (!body.paymentStatus) {
         return { status: 400, body: { error: 'Geçersiz ödeme durumu.' } };
       }
       return {
         status: 200,
-        body: updateAdminOrderPaymentStatus(orderId, body.paymentStatus),
+        body: updateTenantOrderPaymentStatus(tenantId, orderId, body.paymentStatus),
       };
     }
 
-    if (pathname === '/api/admin/returns' && method === 'POST') {
+    if (pathname === '/api/workspace/returns' && method === 'POST') {
       const body = req.body as Omit<ReturnRequest, 'id' | 'returnNo' | 'createdAt'>;
       if (!body || !body.orderId || !body.productId) {
         return { status: 400, body: { error: 'Geçersiz iade talebi verisi.' } };
       }
-      return { status: 201, body: createAdminReturn(body) };
+      return { status: 201, body: createTenantReturn(tenantId, body) };
     }
 
-    const returnStatusMatch = pathname.match(/^\/api\/admin\/returns\/([^/]+)\/status$/);
+    const returnStatusMatch = pathname.match(
+      /^\/api\/workspace\/returns\/([^/]+)\/status$/
+    );
     if (returnStatusMatch && method === 'PATCH') {
-      const returnId = returnStatusMatch[1];
+      const returnId = decodeURIComponent(returnStatusMatch[1]);
       const body = (req.body ?? {}) as {
         status?: ReturnStatus;
         restockOnApprove?: boolean;
@@ -696,26 +528,53 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       }
       return {
         status: 200,
-        body: updateAdminReturnStatus(returnId, body.status, body.restockOnApprove),
+        body: updateTenantReturnStatus(
+          tenantId,
+          returnId,
+          body.status,
+          body.restockOnApprove
+        ),
       };
     }
 
-    if (pathname === '/api/admin/customers' && method === 'POST') {
+    if (pathname === '/api/workspace/customers' && method === 'POST') {
       const body = req.body as Omit<Customer, 'id' | 'createdAt'>;
       if (!body || !body.name || !body.phone) {
         return { status: 400, body: { error: 'Müşteri adı ve telefonu zorunludur.' } };
       }
-      return { status: 201, body: addAdminCustomer(body) };
+      return { status: 201, body: addTenantCustomer(tenantId, body) };
     }
 
-    const custMatch = pathname.match(/^\/api\/admin\/customers\/([^/]+)$/);
+    const custMatch = pathname.match(/^\/api\/workspace\/customers\/([^/]+)$/);
     if (custMatch && method === 'PUT') {
-      const customerId = custMatch[1];
+      const customerId = decodeURIComponent(custMatch[1]);
       const body = req.body as Customer;
       if (!body || body.id !== customerId) {
         return { status: 400, body: { error: 'Geçersiz müşteri verisi.' } };
       }
-      return { status: 200, body: updateAdminCustomer(body) };
+      return { status: 200, body: updateTenantCustomer(tenantId, body) };
+    }
+
+    return { status: 404, body: { error: 'İşletme API uç noktası bulunamadı.' } };
+  }
+
+  // ------------------ PLATFORM OWNER (SUPER ADMIN) ROUTES ------------------
+  if (pathname.startsWith('/api/admin/')) {
+    if (!session) {
+      return {
+        status: 401,
+        body: { error: 'Yetkisiz erişim. Yönetici oturumu gerekli.' },
+      };
+    }
+    if (session.role !== 'admin' || session.sub !== AUTHORIZED_ADMIN_USERNAME) {
+      return {
+        status: 403,
+        body: { error: 'Bu alana yalnızca platform yöneticisi erişebilir.' },
+      };
+    }
+
+    if (pathname === '/api/admin/overview' && method === 'GET') {
+      return { status: 200, body: getPlatformAdminData() };
     }
 
     const memberMatch = pathname.match(/^\/api\/admin\/members\/([^/]+)$/);
@@ -727,7 +586,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       if (!res.ok) {
         return { status: res.status, body: { error: res.error } };
       }
-      return { status: 200, body: res.store };
+      return { status: 200, body: res.data };
     }
 
     return { status: 404, body: { error: 'Yönetici API uç noktası bulunamadı.' } };

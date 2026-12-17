@@ -113,37 +113,51 @@ export interface Customer {
 export interface MemberAccount {
   id: string;
   username: string;
+  businessName?: string;
   fullName: string;
   phone: string;
   city?: string;
   instagramHandle?: string;
   passwordHash: string;
-  customerId: string;
   createdAt: string;
 }
 
 export interface AdminMemberInfo {
   id: string;
   username: string;
+  businessName?: string;
   fullName: string;
   phone: string;
   city?: string;
   instagramHandle?: string;
-  customerId: string;
   createdAt: string;
+}
+
+export interface AdminMemberWithUsage extends AdminMemberInfo {
+  usage: {
+    productCount: number;
+    orderCount: number;
+    customerCount: number;
+    returnCount: number;
+  };
 }
 
 export interface CancelledMemberInfo {
   id: string;
   username: string;
+  businessName?: string;
   fullName: string;
   phone: string;
   city?: string;
   instagramHandle?: string;
-  customerId: string;
   registeredAt: string;
   cancelledAt: string;
   reason?: string;
+}
+
+export interface PlatformAdminData {
+  members: AdminMemberWithUsage[];
+  cancelledMembers: CancelledMemberInfo[];
 }
 
 export interface ButikosStoreData {
@@ -151,45 +165,6 @@ export interface ButikosStoreData {
   orders: Order[];
   returns: ReturnRequest[];
   customers: Customer[];
-  members: AdminMemberInfo[];
-  cancelledMembers: CancelledMemberInfo[];
-}
-
-export interface PublicProductVariant {
-  id: string;
-  size: string;
-  color: string;
-  stock: number;
-}
-
-export interface PublicProduct {
-  id: string;
-  name: string;
-  description: string;
-  category: string;
-  imageUrl: string;
-  salePrice: number;
-  variants: PublicProductVariant[];
-}
-
-export interface CustomerOrderSummary {
-  id: string;
-  orderNo: string;
-  status: string;
-  paymentStatus: string;
-  channel: string;
-  totalAmount: number;
-  notes?: string;
-  createdAt: string;
-  items: Array<{
-    productId: string;
-    variantId: string;
-    productName: string;
-    size: string;
-    color: string;
-    quantity: number;
-    unitPrice: number;
-  }>;
 }
 
 export type UserRole = 'admin' | 'customer';
@@ -199,6 +174,7 @@ export interface AuthStatus {
   authenticated: boolean;
   role?: UserRole;
   username?: string;
+  businessName?: string;
   fullName?: string;
   phone?: string;
   city?: string;

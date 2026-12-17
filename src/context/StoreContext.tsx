@@ -17,8 +17,6 @@ const EMPTY_STORE: ButikosStoreData = {
   orders: [],
   returns: [],
   customers: [],
-  members: [],
-  cancelledMembers: [],
 };
 
 interface StoreContextValue extends ButikosStoreData {
@@ -50,7 +48,6 @@ interface StoreContextValue extends ButikosStoreData {
   updateReturnStatus: (returnId: string, status: ReturnStatus, restockOnApprove?: boolean) => void;
   addCustomer: (input: Omit<Customer, 'id' | 'createdAt'>) => void;
   updateCustomer: (customer: Customer) => void;
-  terminateMember: (memberId: string, reason?: string) => Promise<boolean>;
 }
 
 const StoreContext = createContext<StoreContextValue | null>(null);
@@ -61,8 +58,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [storeLoading, setStoreLoading] = useState(false);
   const [storeError, setStoreError] = useState<string | null>(null);
 
-  const fetchAdminStore = useCallback(async () => {
-    if (!authenticated || role !== 'admin') {
+  const fetchWorkspaceStore = useCallback(async () => {
+    if (!authenticated || role !== 'customer') {
       setData(EMPTY_STORE);
       setStoreLoading(false);
       setStoreError(null);
@@ -72,7 +69,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setStoreLoading(true);
     setStoreError(null);
     try {
-      const res = await fetch('/api/admin/store', {
+      const res = await fetch('/api/workspace/store', {
         method: 'GET',
         credentials: 'include',
         cache: 'no-store',
@@ -83,7 +80,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       if (!res.ok) {
-        setStoreError('Yönetici verileri yüklenemedi.');
+        setStoreError('İşletme verileri yüklenemedi.');
         return;
       }
       const next = (await res.json()) as ButikosStoreData;
@@ -96,10 +93,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, [authenticated, role, refreshStatus]);
 
   useEffect(() => {
-    void fetchAdminStore();
-  }, [fetchAdminStore]);
+    void fetchWorkspaceStore();
+  }, [fetchWorkspaceStore]);
 
-  const mutateAdmin = useCallback(
+  const mutateWorkspace = useCallback(
     async (
       url: string,
       method: 'POST' | 'PUT' | 'PATCH' | 'DELETE',
@@ -118,7 +115,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         if (res.status === 401 || res.status === 403) {
           setData(EMPTY_STORE);
           await refreshStatus();
-          return;
+          return false;
         }
         if (!res.ok) {
           return false;
@@ -133,7 +130,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         }
         return true;
       } catch {
-        // Keep current view state on transient network failure
         return false;
       }
     },
@@ -141,27 +137,27 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   );
 
   const addProduct = (product: Omit<Product, 'id' | 'createdAt'>) => {
-    void mutateAdmin('/api/admin/products', 'POST', product);
+    void mutateWorkspace('/api/workspace/products', 'POST', product);
   };
 
   const updateProduct = (updated: Product) => {
-    void mutateAdmin(
-      `/api/admin/products/${encodeURIComponent(updated.id)}`,
+    void mutateWorkspace(
+      `/api/workspace/products/${encodeURIComponent(updated.id)}`,
       'PUT',
       updated
     );
   };
 
   const deleteProduct = (productId: string) => {
-    void mutateAdmin(
-      `/api/admin/products/${encodeURIComponent(productId)}`,
+    void mutateWorkspace(
+      `/api/workspace/products/${encodeURIComponent(productId)}`,
       'DELETE'
     );
   };
 
   const adjustVariantStock = (productId: string, variantId: string, delta: number) => {
-    void mutateAdmin(
-      `/api/admin/products/${encodeURIComponent(productId)}/variants/${encodeURIComponent(variantId)}/stock`,
+    void mutateWorkspace(
+      `/api/workspace/products/${encodeURIComponent(productId)}/variants/${encodeURIComponent(variantId)}/stock`,
       'PATCH',
       { delta }
     );
@@ -173,35 +169,35 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     salePrice: number,
     costs: ProductCostBreakdown
   ) => {
-    void mutateAdmin(
-      `/api/admin/products/${encodeURIComponent(productId)}/costs`,
+    void mutateWorkspace(
+      `/api/workspace/products/${encodeURIComponent(productId)}/costs`,
       'PATCH',
       { purchasePrice, salePrice, costs }
     );
   };
 
   const createOrder: StoreContextValue['createOrder'] = (input) => {
-    void mutateAdmin('/api/admin/orders', 'POST', input);
+    void mutateWorkspace('/api/workspace/orders', 'POST', input);
   };
 
   const updateOrderStatus = (orderId: string, status: OrderStatus) => {
-    void mutateAdmin(
-      `/api/admin/orders/${encodeURIComponent(orderId)}/status`,
+    void mutateWorkspace(
+      `/api/workspace/orders/${encodeURIComponent(orderId)}/status`,
       'PATCH',
       { status }
     );
   };
 
   const updateOrderPaymentStatus = (orderId: string, paymentStatus: PaymentStatus) => {
-    void mutateAdmin(
-      `/api/admin/orders/${encodeURIComponent(orderId)}/payment`,
+    void mutateWorkspace(
+      `/api/workspace/orders/${encodeURIComponent(orderId)}/payment`,
       'PATCH',
       { paymentStatus }
     );
   };
 
   const createReturn = (input: Omit<ReturnRequest, 'id' | 'returnNo' | 'createdAt'>) => {
-    void mutateAdmin('/api/admin/returns', 'POST', input);
+    void mutateWorkspace('/api/workspace/returns', 'POST', input);
   };
 
   const updateReturnStatus = (
@@ -209,32 +205,23 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     status: ReturnStatus,
     restockOnApprove?: boolean
   ) => {
-    void mutateAdmin(
-      `/api/admin/returns/${encodeURIComponent(returnId)}/status`,
+    void mutateWorkspace(
+      `/api/workspace/returns/${encodeURIComponent(returnId)}/status`,
       'PATCH',
       { status, restockOnApprove }
     );
   };
 
   const addCustomer = (input: Omit<Customer, 'id' | 'createdAt'>) => {
-    void mutateAdmin('/api/admin/customers', 'POST', input);
+    void mutateWorkspace('/api/workspace/customers', 'POST', input);
   };
 
   const updateCustomer = (updated: Customer) => {
-    void mutateAdmin(
-      `/api/admin/customers/${encodeURIComponent(updated.id)}`,
+    void mutateWorkspace(
+      `/api/workspace/customers/${encodeURIComponent(updated.id)}`,
       'PUT',
       updated
     );
-  };
-
-  const terminateMember = async (memberId: string, reason?: string): Promise<boolean> => {
-    const ok = await mutateAdmin(
-      `/api/admin/members/${encodeURIComponent(memberId)}`,
-      'DELETE',
-      { reason }
-    );
-    return Boolean(ok);
   };
 
   return (
@@ -243,7 +230,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         ...data,
         storeLoading,
         storeError,
-        reloadStore: fetchAdminStore,
+        reloadStore: fetchWorkspaceStore,
         addProduct,
         updateProduct,
         deleteProduct,
@@ -256,7 +243,6 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         updateReturnStatus,
         addCustomer,
         updateCustomer,
-        terminateMember,
       }}
     >
       {children}

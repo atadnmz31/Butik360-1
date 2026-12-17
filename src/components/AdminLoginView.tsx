@@ -30,6 +30,7 @@ export function AdminLoginView({
   const [showPassword, setShowPassword] = useState(false);
 
   // Registration extra fields
+  const [businessName, setBusinessName] = useState('');
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [city, setCity] = useState('');
@@ -86,6 +87,7 @@ export function AdminLoginView({
 
     setSubmitting(true);
     const res = await register({
+      businessName: businessName.trim() || undefined,
       fullName: fullName.trim(),
       phone: phone.trim(),
       username: username.trim(),
@@ -148,17 +150,17 @@ export function AdminLoginView({
             <div>
               <h1 className="font-display text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
                 {mode === 'register'
-                  ? 'Yeni Müşteri Üyeliği'
+                  ? 'Yeni İşletme Üyeliği'
                   : mode === 'adminSetup'
-                    ? 'Yönetici Parolasını Etkinleştir'
-                    : 'Hesap & Yönetici Girişi'}
+                    ? 'Platform Yönetici Parolasını Etkinleştir'
+                    : 'Butik360 Giriş Ekranı'}
               </h1>
               <p className="text-sm text-slate-500 mt-1">
                 {mode === 'register'
-                  ? 'Siparişlerinizi kolayca takip etmek ve hızlı alışveriş yapmak için üye olun.'
+                  ? 'Butik360 işletme hesabınızı oluşturarak stok, WhatsApp/Instagram siparişleri, kâr ve müşteri yönetimine başlayın.'
                   : mode === 'adminSetup'
-                    ? 'Yönetici hesabı (atadnmz) için sunucu parolasını tek seferlik tanımlayın.'
-                    : 'Üye müşteriler ve yönetici hesabı kullanıcı adı ve parolasıyla buradan giriş yapabilir.'}
+                    ? 'Platform yöneticisi (atadnmz) için sunucu parolasını tek seferlik tanımlayın.'
+                    : 'Üye işletmeler ve platform yöneticisi kullanıcı adı ve parolasıyla buradan giriş yapabilir.'}
               </p>
             </div>
           </div>
@@ -280,10 +282,27 @@ export function AdminLoginView({
             <form onSubmit={handleRegisterSubmit} className="space-y-3.5">
               <div>
                 <label
+                  htmlFor="reg-business"
+                  className="block text-xs font-medium text-slate-700 mb-1"
+                >
+                  İşletme / Butik Adı
+                </label>
+                <input
+                  id="reg-business"
+                  type="text"
+                  value={businessName}
+                  onChange={(e) => setBusinessName(e.target.value)}
+                  placeholder="Örn: Mila Butik"
+                  className="w-full px-3.5 py-2 text-base sm:text-sm border border-slate-300 rounded-lg"
+                />
+              </div>
+
+              <div>
+                <label
                   htmlFor="reg-fullname"
                   className="block text-xs font-medium text-slate-700 mb-1"
                 >
-                  Ad Soyad *
+                  Yetkili Ad Soyad *
                 </label>
                 <input
                   id="reg-fullname"
@@ -520,7 +539,7 @@ export function AdminLoginView({
           )}
 
           <div className="pt-3 border-t border-slate-100 text-xs text-slate-500 leading-relaxed">
-            Yetkili yönetici hesabı oturum açtığında otomatik olarak ayrı yönetim paneline, üye müşteriler ise mağaza ve siparişlerim ekranına yönlendirilir.
+            Üye olan işletmeler kendi özel yönetim paneline (sipariş bildirimleri, stok, maliyet ve müşteri takibi), platform yöneticisi ise üye işletmeler ve üyelik iptali yönetimine yönlendirilir.
           </div>
         </div>
       </main>

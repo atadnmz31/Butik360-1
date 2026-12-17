@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import { AuthStatus, UserRole } from '../types/butikos';
 
 interface RegisterInput {
+  businessName?: string;
   fullName: string;
   phone: string;
   username: string;
@@ -56,6 +57,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         authenticated?: boolean;
         role?: UserRole;
         username?: string;
+        businessName?: string;
         fullName?: string;
         phone?: string;
         city?: string;
@@ -68,6 +70,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         authenticated: Boolean(json.authenticated),
         role: json.role,
         username: json.username,
+        businessName: json.businessName,
         fullName: json.fullName,
         phone: json.phone,
         city: json.city,
@@ -104,6 +107,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         authenticated?: boolean;
         role?: UserRole;
         username?: string;
+        businessName?: string;
         fullName?: string;
         phone?: string;
         city?: string;
@@ -122,6 +126,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         authenticated: true,
         role: json.role,
         username: json.username,
+        businessName: json.businessName,
         fullName: json.fullName,
         phone: json.phone,
         city: json.city,
@@ -150,6 +155,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         authenticated?: boolean;
         role?: UserRole;
         username?: string;
+        businessName?: string;
         fullName?: string;
         phone?: string;
         city?: string;
@@ -168,6 +174,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         authenticated: true,
         role: 'customer',
         username: json.username,
+        businessName: json.businessName,
         fullName: json.fullName,
         phone: json.phone,
         city: json.city,
@@ -236,6 +243,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       authenticated: false,
       role: undefined,
       username: undefined,
+      businessName: undefined,
       fullName: undefined,
       phone: undefined,
       city: undefined,

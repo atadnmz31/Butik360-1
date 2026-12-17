@@ -18,9 +18,11 @@ interface LayoutProps {
   activeSection: NavSection;
   onNavigate: (section: NavSection) => void;
   lowStockCount: number;
+  preparingOrdersCount?: number;
   pendingReturnsCount: number;
   primaryActionLabel: string;
   onPrimaryAction: () => void;
+  storeName?: string;
   adminEmail?: string;
   onLogout: () => void;
   children: React.ReactNode;
@@ -39,9 +41,11 @@ export function Layout({
   activeSection,
   onNavigate,
   lowStockCount,
+  preparingOrdersCount,
   pendingReturnsCount,
   primaryActionLabel,
   onPrimaryAction,
+  storeName,
   adminEmail,
   onLogout,
   children,
@@ -70,7 +74,7 @@ export function Layout({
   }> = [
     { id: 'dashboard', label: 'Ana Panel', icon: LayoutDashboard },
     { id: 'products', label: 'Ürün ve Stok', icon: Package, count: lowStockCount },
-    { id: 'orders', label: 'Siparişler', icon: ShoppingBag },
+    { id: 'orders', label: 'Siparişler', icon: ShoppingBag, count: preparingOrdersCount },
     { id: 'profitability', label: 'Maliyet ve Kâr', icon: BarChart3 },
     { id: 'returns', label: 'İadeler', icon: Undo2, count: pendingReturnsCount },
     { id: 'customers', label: 'Müşteriler', icon: Users },
@@ -152,7 +156,11 @@ export function Layout({
               {typeof item.count === 'number' && item.count > 0 && (
                 <span
                   className={`text-xs font-mono tabular-nums shrink-0 ${
-                    item.id === 'products' ? 'text-amber-400' : 'text-slate-400'
+                    item.id === 'products'
+                      ? 'text-amber-400'
+                      : item.id === 'orders'
+                        ? 'text-teal-400'
+                        : 'text-slate-400'
                   }`}
                 >
                   {item.count}
@@ -166,9 +174,11 @@ export function Layout({
       {/* Bottom boutique account & logout controls */}
       <div className="p-4 border-t border-slate-800/80 space-y-2.5 shrink-0">
         <div className="px-2 pb-1">
-          <div className="text-sm font-medium text-white truncate">Butik360 Mağaza</div>
+          <div className="text-sm font-medium text-white truncate">
+            {storeName || 'Butik360 İşletmem'}
+          </div>
           <div className="text-xs text-slate-400 truncate mt-0.5">
-            {adminEmail ? `@${adminEmail} · Yönetici` : 'Yönetici Oturumu'}
+            {adminEmail ? `@${adminEmail} · İşletme Hesabı` : 'İşletme Hesabı'}
           </div>
         </div>
 
