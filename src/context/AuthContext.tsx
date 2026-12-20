@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { AuthStatus, UserRole } from '../types/butikos';
+import { AuthStatus, MemberSubscription, UserRole } from '../types/butikos';
 
 interface RegisterInput {
   businessName?: string;
@@ -23,6 +23,7 @@ interface AuthContextValue extends AuthStatus {
     username: string,
     password: string
   ) => Promise<{ ok: boolean; error?: string }>;
+  setSubscription: (subscription: MemberSubscription) => void;
   logout: () => Promise<void>;
   refreshStatus: () => Promise<void>;
 }
@@ -62,6 +63,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         phone?: string;
         city?: string;
         instagramHandle?: string;
+        subscription?: MemberSubscription;
         setupRequired?: boolean;
         envMissing?: boolean;
       };
@@ -75,6 +77,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         phone: json.phone,
         city: json.city,
         instagramHandle: json.instagramHandle,
+        subscription: json.subscription,
         setupRequired: Boolean(json.setupRequired),
         envMissing: Boolean(json.envMissing),
       });
@@ -112,6 +115,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         phone?: string;
         city?: string;
         instagramHandle?: string;
+        subscription?: MemberSubscription;
         error?: string;
       };
       if (!res.ok || !json.authenticated || !json.role) {
@@ -131,6 +135,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         phone: json.phone,
         city: json.city,
         instagramHandle: json.instagramHandle,
+        subscription: json.subscription,
         setupRequired: json.role === 'admin' ? false : prev.setupRequired,
         envMissing: json.role === 'admin' ? false : prev.envMissing,
       }));
@@ -160,6 +165,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         phone?: string;
         city?: string;
         instagramHandle?: string;
+        subscription?: MemberSubscription;
         error?: string;
       };
       if (!res.ok || !json.authenticated) {
@@ -179,6 +185,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         phone: json.phone,
         city: json.city,
         instagramHandle: json.instagramHandle,
+        subscription: json.subscription,
       }));
       return { ok: true, role: 'customer' as UserRole };
     } catch {
@@ -248,7 +255,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       phone: undefined,
       city: undefined,
       instagramHandle: undefined,
+      subscription: undefined,
     }));
+  }, []);
+
+  const setSubscription = useCallback((subscription: MemberSubscription) => {
+    setStatus((prev) => ({ ...prev, subscription }));
   }, []);
 
   return (
@@ -258,6 +270,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         login,
         register,
         setupFirstRun,
+        setSubscription,
         logout,
         refreshStatus,
       }}

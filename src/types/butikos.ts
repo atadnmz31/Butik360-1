@@ -5,7 +5,34 @@ export type NavSection =
   | 'messages'
   | 'profitability'
   | 'returns'
-  | 'customers';
+  | 'customers'
+  | 'subscription';
+
+export type SubscriptionPlanId = 'standart' | 'pro' | 'premium';
+export type SubscriptionStatus = 'trial' | 'active' | 'expired';
+
+export interface UpgradeRequest {
+  requestedPlan: SubscriptionPlanId;
+  note?: string;
+  requestedAt: string;
+}
+
+export interface MemberSubscription {
+  plan: SubscriptionPlanId;
+  status: SubscriptionStatus;
+  startedAt: string;
+  trialEndsAt?: string;
+  periodEndsAt?: string;
+  adminNote?: string;
+  updatedAt: string;
+  pendingUpgradeRequest?: UpgradeRequest;
+}
+
+export interface SubscriptionUsageSummary {
+  productCount: number;
+  monthlyOrderCount: number;
+  customerCount: number;
+}
 
 export type TimePeriod = 'daily' | 'weekly' | 'monthly';
 
@@ -158,6 +185,7 @@ export interface MemberAccount {
   accountStatus?: AccountStatus;
   frozenAt?: string;
   frozenReason?: string;
+  subscription?: MemberSubscription;
   createdAt: string;
 }
 
@@ -172,6 +200,9 @@ export interface AdminMemberInfo {
   accountStatus?: AccountStatus;
   frozenAt?: string;
   frozenReason?: string;
+  subscription?: MemberSubscription;
+  effectiveSubscriptionStatus?: SubscriptionStatus;
+  remainingDays?: number | null;
   createdAt: string;
 }
 
@@ -179,6 +210,7 @@ export interface AdminMemberWithUsage extends AdminMemberInfo {
   usage: {
     productCount: number;
     orderCount: number;
+    monthlyOrderCount?: number;
     customerCount: number;
     returnCount: number;
     messageCount?: number;
@@ -235,6 +267,7 @@ export interface AuthStatus {
   phone?: string;
   city?: string;
   instagramHandle?: string;
+  subscription?: MemberSubscription;
   setupRequired: boolean;
   envMissing: boolean;
 }

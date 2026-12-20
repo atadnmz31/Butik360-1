@@ -83,6 +83,13 @@ export const ROUTES: Record<NavSection, RouteMeta & { section: NavSection }> = {
     description:
       'Butik müşterilerinizin tüm bilgilerini, sipariş geçmişlerini ve toplam harcamalarını yönetin.',
   },
+  subscription: {
+    section: 'subscription',
+    path: '/panel/uyelik',
+    title: 'Üyelik ve Paketler | Butik360',
+    description:
+      'Standart, Pro ve Premium paket özelliklerini karşılaştırın, deneme sürenizi ve limit kullanımınızı takip edin.',
+  },
 };
 
 export function resolveRouteFromPath(pathname: string): AppViewMode {
@@ -124,6 +131,11 @@ export function resolveRouteFromPath(pathname: string): AppViewMode {
     case '/panel/musteriler':
     case '/musteriler':
       return { kind: 'workspace', section: 'customers' };
+    case '/panel/uyelik':
+    case '/uyelik':
+    case '/paketler':
+    case '/abonelik':
+      return { kind: 'workspace', section: 'subscription' };
     default:
       return { kind: 'login', initialMode: 'login' };
   }

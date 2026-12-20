@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { AdminLoginView } from './components/AdminLoginView';
+import { FeatureLockedCard } from './components/FeatureLockedCard';
 import { Layout } from './components/Layout';
 import { NewOrderModal, OrderPrefill } from './components/NewOrderModal';
 import { OrderDetailModal } from './components/OrderDetailModal';
@@ -7,6 +8,11 @@ import { PageSkeleton } from './components/PageSkeleton';
 import { PlatformAdminView } from './components/PlatformAdminView';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { StoreProvider, useStore } from './context/StoreContext';
+import {
+  canAccessSection,
+  getRequiredPlanForSection,
+  resolveEffectiveSubscription,
+} from '../shared/plans';
 import { NavSection, Order } from './types/butikos';
 import {
   ADMIN_ROUTE,
@@ -39,6 +45,11 @@ const CustomersView = lazy(() =>
 const MessagesView = lazy(() =>
   import('./components/MessagesView').then((m) => ({ default: m.MessagesView }))
 );
+const SubscriptionView = lazy(() =>
+  import('./components/SubscriptionView').then((m) => ({
+    default: m.SubscriptionView,
+  }))
+);
 
 function setMetaTag(
   selector: string,
@@ -64,7 +75,11 @@ function BoutiqueWorkspace({
   onNavigateWorkspace: (section: NavSection) => void;
   onLogoutSuccess: () => void;
 }) {
-  const { username, businessName, fullName, logout } = useAuth();
+  const { username, businessName, fullName, subscription, logout } = useAuth();
+  const effSub = useMemo(
+    () => resolveEffectiveSubscription(subscription),
+    [subscription]
+  );
   const {
     products,
     orders,
@@ -156,8 +171,25 @@ function BoutiqueWorkspace({
       onPrimaryAction={handlePrimaryAction}
       storeName={businessName || fullName}
       adminEmail={username}
+      subscription={subscription}
       onLogout={handleLogout}
     >
+      {effSub.isExpired && activeSection !== 'subscription' && (
+        <div className="mb-5 bg-red-50 border border-red-200 rounded-xl px-4 py-3 text-xs sm:text-sm text-red-900 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <span>
+            <strong>{effSub.planName} paket deneme/abonelik süreniz doldu.</strong>{' '}
+            Verileriniz korunuyor; yeni kayıt eklemek için paketinizi yenileyin veya yükseltin.
+          </span>
+          <button
+            type="button"
+            onClick={() => onNavigateWorkspace('subscription')}
+            className="px-3 py-1.5 text-xs font-medium text-white bg-red-700 hover:bg-red-800 rounded-lg shrink-0 self-start sm:self-auto"
+          >
+            Üyelik ve Paketler
+          </button>
+        </div>
+      )}
+
       {storeError ? (
         <div className="bg-white border border-slate-200 rounded-xl p-8 text-center space-y-3">
           <p className="text-sm font-medium text-red-700">{storeError}</p>
@@ -169,6 +201,30 @@ function BoutiqueWorkspace({
             Tekrar Dene
           </button>
         </div>
+      ) : activeSection === 'subscription' ? (
+        <Suspense fallback={<PageSkeleton />}>
+          <SubscriptionView />
+        </Suspense>
+      ) : !canAccessSection(effSub.plan, activeSection) ? (
+        <FeatureLockedCard
+          title={
+            activeSection === 'messages'
+              ? 'WhatsApp & Instagram Mesaj Merkezi'
+              : activeSection === 'returns'
+                ? 'İade ve Stoka Geri Alma Yönetimi'
+                : 'Detaylı Maliyet ve Kâr / Zarar Analizi'
+          }
+          description={
+            activeSection === 'messages'
+              ? 'Müşteri mesajlarını tek gelen kutusunda görmek, hızlı yanıt vermek ve doğrudan siparişe dönüştürmek için Pro veya Premium pakete geçiş yapabilirsiniz.'
+              : activeSection === 'returns'
+                ? 'İade taleplerini takip etmek, iade nedenlerini raporlamak ve ürünleri otomatik stoka geri almak için Pro veya Premium paket gereklidir.'
+                : 'Alış maliyeti, kargo, paketleme, komisyon ve reklam giderleriyle ürün bazlı net kâr marjınızı görmek için Premium pakete geçebilirsiniz.'
+          }
+          requiredPlan={getRequiredPlanForSection(activeSection)}
+          currentPlan={effSub.plan}
+          onOpenSubscription={() => onNavigateWorkspace('subscription')}
+        />
       ) : storeLoading && products.length === 0 ? (
         <PageSkeleton />
       ) : (

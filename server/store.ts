@@ -14,6 +14,10 @@ import {
   kvGetJson,
   kvSetJson,
 } from './storage.ts';
+import {
+  createInitialTrialSubscription,
+  resolveEffectiveSubscription,
+} from '../shared/plans.ts';
 import type {
   AdminMemberWithUsage,
   ButikosStoreData,
@@ -23,6 +27,7 @@ import type {
   Customer,
   InboxMessageItem,
   MemberAccount,
+  MemberSubscription,
   MessageChannel,
   MessageDeliveryStatus,
   MessageDirection,
@@ -35,6 +40,9 @@ import type {
   ProductCostBreakdown,
   ReturnRequest,
   ReturnStatus,
+  SubscriptionPlanId,
+  SubscriptionStatus,
+  SubscriptionUsageSummary,
   TenantChannelStatus,
 } from '../src/types/butikos.ts';
 
@@ -374,6 +382,7 @@ export async function registerCustomerMember(input: {
         phone: string;
         city?: string;
         instagramHandle?: string;
+        subscription: MemberSubscription;
       };
     }
   | { ok: false; status: number; error: string }
@@ -429,6 +438,9 @@ export async function registerCustomerMember(input: {
     };
   }
 
+  const nowIso = new Date().toISOString();
+  const initialSubscription = createInitialTrialSubscription(nowIso);
+
   const newMember: MemberAccount = {
     id: generateServerId('mem'),
     username,
@@ -439,7 +451,8 @@ export async function registerCustomerMember(input: {
     instagramHandle: input.instagramHandle?.trim() || undefined,
     passwordHash: hashPasswordScrypt(password),
     accountStatus: 'active',
-    createdAt: new Date().toISOString(),
+    subscription: initialSubscription,
+    createdAt: nowIso,
   };
 
   await saveMembers([newMember, ...members]);
@@ -455,6 +468,7 @@ export async function registerCustomerMember(input: {
       phone: newMember.phone,
       city: newMember.city,
       instagramHandle: newMember.instagramHandle,
+      subscription: initialSubscription,
     },
   };
 }
@@ -473,6 +487,7 @@ export async function authenticateCustomerMember(
         phone: string;
         city?: string;
         instagramHandle?: string;
+        subscription: MemberSubscription;
       };
     }
   | { ok: false; status: number; error: string }
@@ -507,6 +522,14 @@ export async function authenticateCustomerMember(
     };
   }
 
+  let sub = found.subscription;
+  if (!sub) {
+    sub = createInitialTrialSubscription();
+    await saveMembers(
+      members.map((m) => (m.id === found.id ? { ...m, subscription: sub } : m))
+    );
+  }
+
   return {
     ok: true,
     member: {
@@ -517,7 +540,29 @@ export async function authenticateCustomerMember(
       phone: found.phone,
       city: found.city,
       instagramHandle: found.instagramHandle,
+      subscription: sub,
     },
+  };
+}
+
+function countOrdersThisMonth(orders: Order[]): number {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  return orders.filter((o) => {
+    const d = new Date(o.createdAt);
+    return d.getFullYear() === year && d.getMonth() === month;
+  }).length;
+}
+
+export async function getTenantUsageSummary(
+  memberId: string
+): Promise<SubscriptionUsageSummary> {
+  const tenant = await ensureTenantHydrated(memberId);
+  return {
+    productCount: tenant.products.length,
+    monthlyOrderCount: countOrdersThisMonth(tenant.orders),
+    customerCount: tenant.customers.length,
   };
 }
 
@@ -526,6 +571,15 @@ export async function getCustomerMemberById(memberId: string) {
   const members = loadMembers();
   const found = members.find((m) => m.id === memberId);
   if (!found) return null;
+
+  let sub = found.subscription;
+  if (!sub) {
+    sub = createInitialTrialSubscription();
+    await saveMembers(
+      members.map((m) => (m.id === found.id ? { ...m, subscription: sub } : m))
+    );
+  }
+
   return {
     id: found.id,
     username: found.username,
@@ -537,7 +591,44 @@ export async function getCustomerMemberById(memberId: string) {
     accountStatus: found.accountStatus ?? ('active' as const),
     frozenAt: found.frozenAt,
     frozenReason: found.frozenReason,
+    subscription: sub,
   };
+}
+
+export async function submitMemberUpgradeRequest(
+  memberId: string,
+  requestedPlan: SubscriptionPlanId,
+  note?: string
+): Promise<
+  | { ok: true; subscription: MemberSubscription }
+  | { ok: false; status: number; error: string }
+> {
+  await ensureMembersHydrated();
+  const members = loadMembers();
+  const target = members.find((m) => m.id === memberId);
+  if (!target) {
+    return { ok: false, status: 404, error: 'Üye işletme kaydı bulunamadı.' };
+  }
+
+  const baseSub = target.subscription ?? createInitialTrialSubscription();
+  const nowIso = new Date().toISOString();
+  const updatedSub: MemberSubscription = {
+    ...baseSub,
+    updatedAt: nowIso,
+    pendingUpgradeRequest: {
+      requestedPlan,
+      note: note?.trim().slice(0, 300) || undefined,
+      requestedAt: nowIso,
+    },
+  };
+
+  await saveMembers(
+    members.map((m) =>
+      m.id === memberId ? { ...m, subscription: updatedSub } : m
+    )
+  );
+
+  return { ok: true, subscription: updatedSub };
 }
 
 // ------------------ PLATFORM OWNER (SUPER ADMIN) OPERATIONS ------------------
@@ -547,12 +638,25 @@ export async function getPlatformAdminData(): Promise<PlatformAdminData> {
   const rawMembers = loadMembers();
   await Promise.all(rawMembers.map((m) => ensureTenantHydrated(m.id)));
 
-  const members: AdminMemberWithUsage[] = rawMembers.map((m) => {
+  let backfilled = false;
+  const membersWithSub = rawMembers.map((m) => {
+    if (!m.subscription) {
+      backfilled = true;
+      return { ...m, subscription: createInitialTrialSubscription() };
+    }
+    return m;
+  });
+  if (backfilled) {
+    await saveMembers(membersWithSub);
+  }
+
+  const members: AdminMemberWithUsage[] = membersWithSub.map((m) => {
     const tenant = loadTenantStore(m.id);
     const totalMessages = (tenant.messages ?? []).reduce(
       (sum, thread) => sum + thread.messages.length,
       0
     );
+    const eff = resolveEffectiveSubscription(m.subscription, m.createdAt);
     return {
       id: m.id,
       username: m.username,
@@ -564,10 +668,14 @@ export async function getPlatformAdminData(): Promise<PlatformAdminData> {
       accountStatus: m.accountStatus ?? 'active',
       frozenAt: m.frozenAt,
       frozenReason: m.frozenReason,
+      subscription: m.subscription,
+      effectiveSubscriptionStatus: eff.effectiveStatus,
+      remainingDays: eff.remainingDays,
       createdAt: m.createdAt,
       usage: {
         productCount: tenant.products.length,
         orderCount: tenant.orders.length,
+        monthlyOrderCount: countOrdersThisMonth(tenant.orders),
         customerCount: tenant.customers.length,
         returnCount: tenant.returns.length,
         messageCount: totalMessages,
@@ -579,6 +687,105 @@ export async function getPlatformAdminData(): Promise<PlatformAdminData> {
     members,
     cancelledMembers: loadCancelledMembers(),
     storageInfo: getStorageModeInfo(),
+  };
+}
+
+export async function updateMemberSubscription(
+  memberId: string,
+  input: {
+    plan: SubscriptionPlanId;
+    status: SubscriptionStatus;
+    durationDays?: number | null;
+    extendFromCurrent?: boolean;
+    adminNote?: string;
+    clearPendingRequest?: boolean;
+  }
+): Promise<
+  { ok: true; data: PlatformAdminData } | { ok: false; status: number; error: string }
+> {
+  await ensureMembersHydrated();
+  const members = loadMembers();
+  const target = members.find((m) => m.id === memberId);
+  if (!target) {
+    return {
+      ok: false,
+      status: 404,
+      error: 'Paket güncellenecek üye işletme kaydı bulunamadı.',
+    };
+  }
+
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const currentSub = target.subscription ?? createInitialTrialSubscription();
+
+  const durationDays =
+    typeof input.durationDays === 'number' && Number.isFinite(input.durationDays)
+      ? Math.max(1, Math.min(3650, Math.round(input.durationDays)))
+      : input.durationDays === null
+        ? null
+        : undefined;
+
+  let trialEndsAt: string | undefined;
+  let periodEndsAt: string | undefined;
+
+  if (input.status === 'trial') {
+    const days = durationDays ?? 7;
+    let baseTime = now.getTime();
+    if (input.extendFromCurrent && currentSub.trialEndsAt) {
+      const existingEnd = new Date(currentSub.trialEndsAt).getTime();
+      if (Number.isFinite(existingEnd) && existingEnd > baseTime) {
+        baseTime = existingEnd;
+      }
+    }
+    trialEndsAt = new Date(baseTime + days * 24 * 60 * 60 * 1000).toISOString();
+    periodEndsAt = undefined;
+  } else if (input.status === 'active') {
+    if (durationDays && durationDays > 0) {
+      let baseTime = now.getTime();
+      if (input.extendFromCurrent && currentSub.periodEndsAt) {
+        const existingEnd = new Date(currentSub.periodEndsAt).getTime();
+        if (Number.isFinite(existingEnd) && existingEnd > baseTime) {
+          baseTime = existingEnd;
+        }
+      }
+      periodEndsAt = new Date(baseTime + durationDays * 24 * 60 * 60 * 1000).toISOString();
+    } else if (durationDays === null) {
+      // Unlimited / perpetual active subscription
+      periodEndsAt = undefined;
+    } else {
+      periodEndsAt = currentSub.periodEndsAt;
+    }
+    trialEndsAt = undefined;
+  } else {
+    // Explicitly mark expired
+    const pastIso = new Date(now.getTime() - 60_000).toISOString();
+    trialEndsAt = pastIso;
+    periodEndsAt = undefined;
+  }
+
+  const nextSub: MemberSubscription = {
+    plan: input.plan,
+    status: input.status,
+    startedAt: currentSub.startedAt || nowIso,
+    trialEndsAt,
+    periodEndsAt,
+    adminNote:
+      input.adminNote !== undefined
+        ? input.adminNote.trim().slice(0, 300) || undefined
+        : currentSub.adminNote,
+    updatedAt: nowIso,
+    pendingUpgradeRequest: input.clearPendingRequest
+      ? undefined
+      : currentSub.pendingUpgradeRequest,
+  };
+
+  await saveMembers(
+    members.map((m) => (m.id === memberId ? { ...m, subscription: nextSub } : m))
+  );
+
+  return {
+    ok: true,
+    data: await getPlatformAdminData(),
   };
 }
 

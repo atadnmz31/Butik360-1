@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   Building2,
   Check,
+  Clock,
+  Crown,
   Database,
   Download,
   LogOut,
@@ -11,16 +13,24 @@ import {
   Search,
   ShieldCheck,
   Snowflake,
+  Sparkles,
   Upload,
   UserCheck,
   UserX,
   X,
 } from 'lucide-react';
+import {
+  PLAN_DEFINITIONS,
+  PLAN_ORDER,
+  resolveEffectiveSubscription,
+} from '../../shared/plans';
 import { useAuth } from '../context/AuthContext';
 import {
   AdminMemberWithUsage,
   PlatformAdminData,
   PlatformBackupPayload,
+  SubscriptionPlanId,
+  SubscriptionStatus,
 } from '../types/butikos';
 import { formatDateTime, formatNumber, formatShortDate } from '../utils/formatters';
 
@@ -28,8 +38,9 @@ interface PlatformAdminViewProps {
   onLogoutSuccess: () => void;
 }
 
-type AdminTab = 'clients' | 'cancellations';
+type AdminTab = 'clients' | 'plans' | 'cancellations';
 type StatusFilter = 'all' | 'active' | 'frozen';
+type PlanFilter = 'all' | 'standart' | 'pro' | 'premium' | 'trial' | 'expired' | 'requests';
 
 const CANCELLATION_REASON_PRESETS = [
   'Abonelik süresi doldu / yenilenmedi',
@@ -74,6 +85,19 @@ export function PlatformAdminView({ onLogoutSuccess }: PlatformAdminViewProps) {
   const [downloadingBackup, setDownloadingBackup] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const restoreInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Plan & trial management modal state
+  const [planFilter, setPlanFilter] = useState<PlanFilter>('all');
+  const [memberToManagePlan, setMemberToManagePlan] =
+    useState<AdminMemberWithUsage | null>(null);
+  const [editPlan, setEditPlan] = useState<SubscriptionPlanId>('standart');
+  const [editStatus, setEditStatus] = useState<SubscriptionStatus>('trial');
+  const [editDurationMode, setEditDurationMode] = useState<'days' | 'unlimited'>('days');
+  const [editDays, setEditDays] = useState('7');
+  const [editExtendFromCurrent, setEditExtendFromCurrent] = useState(true);
+  const [editAdminNote, setEditAdminNote] = useState('');
+  const [clearPendingReq, setClearPendingReq] = useState(true);
+  const [savingPlan, setSavingPlan] = useState(false);
 
   const loadAdminOverview = useCallback(
     async (isManual = false) => {
@@ -165,22 +189,154 @@ export function PlatformAdminView({ onLogoutSuccess }: PlatformAdminViewProps) {
   const activeMember =
     sortedMembers.find((m) => m.id === selectedId) ?? filteredMembers[0] ?? null;
 
+  const planMembers = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return sortedMembers.filter((m) => {
+      const eff = resolveEffectiveSubscription(m.subscription, m.createdAt);
+      if (planFilter === 'standart' && eff.plan !== 'standart') return false;
+      if (planFilter === 'pro' && eff.plan !== 'pro') return false;
+      if (planFilter === 'premium' && eff.plan !== 'premium') return false;
+      if (planFilter === 'trial' && eff.effectiveStatus !== 'trial') return false;
+      if (planFilter === 'expired' && !eff.isExpired) return false;
+      if (planFilter === 'requests' && !m.subscription?.pendingUpgradeRequest) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        (m.businessName?.toLowerCase().includes(q) ?? false) ||
+        m.fullName.toLowerCase().includes(q) ||
+        m.username.toLowerCase().includes(q) ||
+        m.phone.toLowerCase().includes(q)
+      );
+    });
+  }, [sortedMembers, search, planFilter]);
+
+  const pendingUpgradeMembers = useMemo(
+    () => sortedMembers.filter((m) => Boolean(m.subscription?.pendingUpgradeRequest)),
+    [sortedMembers]
+  );
+
   const platformStats = useMemo(() => {
     let activeBusinesses = 0;
     let frozenBusinesses = 0;
     let totalOrders = 0;
+    let trialCount = 0;
+    let expiredCount = 0;
     for (const m of data.members) {
       if (m.accountStatus === 'frozen') frozenBusinesses += 1;
       else activeBusinesses += 1;
       totalOrders += m.usage.orderCount;
+      const eff = resolveEffectiveSubscription(m.subscription, m.createdAt);
+      if (eff.effectiveStatus === 'trial') trialCount += 1;
+      if (eff.isExpired) expiredCount += 1;
     }
     return {
       activeBusinesses,
       frozenBusinesses,
       cancelledCount: data.cancelledMembers.length,
       totalOrders,
+      trialCount,
+      expiredCount,
     };
   }, [data]);
+
+  const openPlanDialog = (
+    member: AdminMemberWithUsage,
+    presetPlan?: SubscriptionPlanId,
+    presetStatus?: SubscriptionStatus,
+    presetDays?: number
+  ) => {
+    const eff = resolveEffectiveSubscription(member.subscription, member.createdAt);
+    const nextPlan =
+      presetPlan ?? member.subscription?.pendingUpgradeRequest?.requestedPlan ?? eff.plan;
+    const nextStatus =
+      presetStatus ??
+      (member.subscription?.pendingUpgradeRequest ? 'active' : eff.effectiveStatus);
+    setMemberToManagePlan(member);
+    setEditPlan(nextPlan);
+    setEditStatus(nextStatus);
+    setEditDurationMode(
+      nextStatus === 'active' && !presetDays && !eff.periodEndsAt
+        ? 'unlimited'
+        : 'days'
+    );
+    setEditDays(String(presetDays ?? (nextStatus === 'trial' ? 7 : 30)));
+    setEditExtendFromCurrent(true);
+    setEditAdminNote(member.subscription?.adminNote ?? '');
+    setClearPendingReq(Boolean(member.subscription?.pendingUpgradeRequest));
+  };
+
+  const handleSaveSubscription = async () => {
+    if (!memberToManagePlan || savingPlan) return;
+    setSavingPlan(true);
+    setError('');
+
+    const numericDays = Math.max(1, Math.min(3650, parseInt(editDays, 10) || 7));
+    const durationDays =
+      editStatus === 'expired'
+        ? undefined
+        : editStatus === 'active' && editDurationMode === 'unlimited'
+          ? null
+          : numericDays;
+
+    try {
+      const res = await fetch(
+        `/api/admin/members/${encodeURIComponent(memberToManagePlan.id)}/subscription`,
+        {
+          method: 'PATCH',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'Butik360',
+          },
+          body: JSON.stringify({
+            plan: editPlan,
+            status: editStatus,
+            durationDays,
+            extendFromCurrent: editExtendFromCurrent,
+            adminNote: editAdminNote.trim(),
+            clearPendingRequest: clearPendingReq,
+          }),
+        }
+      );
+      if (res.status === 401 || res.status === 403) {
+        await refreshStatus();
+        return;
+      }
+      if (!res.ok) {
+        const errJson = (await res.json()) as { error?: string };
+        setError(errJson.error || 'Paket bilgileri güncellenemedi.');
+        return;
+      }
+      const next = (await res.json()) as PlatformAdminData;
+      setData((prev) => ({
+        members: Array.isArray(next.members) ? next.members : [],
+        cancelledMembers: Array.isArray(next.cancelledMembers)
+          ? next.cancelledMembers
+          : [],
+        storageInfo: next.storageInfo ?? prev.storageInfo,
+      }));
+      const label = memberToManagePlan.businessName || memberToManagePlan.fullName;
+      const planLabel = PLAN_DEFINITIONS[editPlan].name;
+      setMemberToManagePlan(null);
+      setCancelFeedback(
+        `${label} işletmesinin paketi ${planLabel} (${
+          editStatus === 'trial'
+            ? `${numericDays} günlük deneme`
+            : editStatus === 'active'
+              ? editDurationMode === 'unlimited'
+                ? 'süresiz aktif'
+                : `${numericDays} gün aktif`
+              : 'süresi doldu'
+        }) olarak güncellendi.`
+      );
+      setTimeout(() => setCancelFeedback(null), 5000);
+    } catch {
+      setError('Sunucu bağlantısı kurulamadı.');
+    } finally {
+      setSavingPlan(false);
+    }
+  };
 
   const openFreezeDialog = (member: AdminMemberWithUsage) => {
     setMemberToFreeze(member);
@@ -654,6 +810,23 @@ export function PlatformAdminView({ onLogoutSuccess }: PlatformAdminViewProps) {
               </button>
               <button
                 type="button"
+                onClick={() => setActiveTab('plans')}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors ${
+                  activeTab === 'plans'
+                    ? 'bg-teal-700 text-white'
+                    : 'text-teal-800 hover:bg-teal-50'
+                }`}
+              >
+                <Crown className="w-4 h-4" />
+                <span>
+                  Paket &amp; Deneme
+                  {pendingUpgradeMembers.length > 0
+                    ? ` (${pendingUpgradeMembers.length} talep)`
+                    : ''}
+                </span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setActiveTab('cancellations')}
                 className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-medium rounded-md transition-colors ${
                   activeTab === 'cancellations'
@@ -686,6 +859,35 @@ export function PlatformAdminView({ onLogoutSuccess }: PlatformAdminViewProps) {
                     }`}
                   >
                     {st.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {activeTab === 'plans' && (
+              <div className="inline-flex flex-wrap bg-white border border-slate-200 rounded-lg p-1 gap-1">
+                {(
+                  [
+                    { id: 'all', label: 'Tümü' },
+                    { id: 'requests', label: `Talepler (${pendingUpgradeMembers.length})` },
+                    { id: 'trial', label: `Deneme (${platformStats.trialCount})` },
+                    { id: 'expired', label: `Süresi Doldu (${platformStats.expiredCount})` },
+                    { id: 'standart', label: 'Standart' },
+                    { id: 'pro', label: 'Pro' },
+                    { id: 'premium', label: 'Premium' },
+                  ] as const
+                ).map((pf) => (
+                  <button
+                    key={pf.id}
+                    type="button"
+                    onClick={() => setPlanFilter(pf.id)}
+                    className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                      planFilter === pf.id
+                        ? 'bg-slate-100 text-slate-900'
+                        : 'text-slate-500 hover:text-slate-900'
+                    }`}
+                  >
+                    {pf.label}
                   </button>
                 ))}
               </div>
@@ -924,6 +1126,77 @@ export function PlatformAdminView({ onLogoutSuccess }: PlatformAdminViewProps) {
                     </div>
                   </div>
 
+                  {/* Member Plan & Trial Summary */}
+                  {(() => {
+                    const eff = resolveEffectiveSubscription(
+                      activeMember.subscription,
+                      activeMember.createdAt
+                    );
+                    return (
+                      <div className="border-t border-slate-200 pt-4 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="text-xs font-semibold text-slate-500">
+                            Paket ve Deneme Durumu
+                          </h3>
+                          <button
+                            type="button"
+                            onClick={() => openPlanDialog(activeMember)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium text-teal-800 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded-md"
+                          >
+                            <Crown className="w-3 h-3" />
+                            <span>Paket / Deneme Düzenle</span>
+                          </button>
+                        </div>
+                        <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-slate-900">
+                              {eff.planName} Paket
+                            </span>
+                            <span
+                              className={`px-1.5 py-0.5 text-[10px] font-medium rounded border ${
+                                eff.isExpired
+                                  ? 'bg-red-50 text-red-700 border-red-200'
+                                  : eff.effectiveStatus === 'trial'
+                                    ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                    : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              }`}
+                            >
+                              {eff.isExpired
+                                ? 'Süresi Doldu'
+                                : eff.effectiveStatus === 'trial'
+                                  ? 'Deneme'
+                                  : 'Aktif'}
+                            </span>
+                          </div>
+                          <span className="font-mono text-slate-600">
+                            {eff.isExpired
+                              ? 'Sona erdi'
+                              : eff.remainingDays === null
+                                ? 'Süresiz'
+                                : `${eff.remainingDays} gün kaldı`}
+                          </span>
+                        </div>
+                        {activeMember.subscription?.pendingUpgradeRequest && (
+                          <div className="bg-sky-50 border border-sky-200 rounded-lg px-3 py-2 text-[11px] text-sky-900">
+                            Bekleyen Talep:{' '}
+                            <strong>
+                              {
+                                PLAN_DEFINITIONS[
+                                  activeMember.subscription.pendingUpgradeRequest
+                                    .requestedPlan
+                                ].name
+                              }{' '}
+                              Paket
+                            </strong>
+                            {activeMember.subscription.pendingUpgradeRequest.note
+                              ? ` · "${activeMember.subscription.pendingUpgradeRequest.note}"`
+                              : ''}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
                   {/* Freeze & Terminate Actions */}
                   <div className="border-t border-slate-200 pt-4 space-y-3">
                     <div className="text-xs text-slate-500">
@@ -965,6 +1238,193 @@ export function PlatformAdminView({ onLogoutSuccess }: PlatformAdminViewProps) {
               ) : (
                 <div className="text-sm text-slate-500">
                   Detaylarını görüntülemek için listeden bir işletme seçin.
+                </div>
+              )}
+            </section>
+          </div>
+        ) : activeTab === 'plans' ? (
+          /* Dedicated Plans, Trials & Upgrade Requests Panel */
+          <div className="space-y-6">
+            {pendingUpgradeMembers.length > 0 && (
+              <section className="bg-sky-50 border border-sky-200 rounded-xl overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-sky-200 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-sky-950">
+                    <Sparkles className="w-4 h-4 text-sky-700" />
+                    <span>Bekleyen Paket Yükseltme Talepleri ({pendingUpgradeMembers.length})</span>
+                  </div>
+                </div>
+                <div className="divide-y divide-sky-200/70">
+                  {pendingUpgradeMembers.map((m) => {
+                    const req = m.subscription!.pendingUpgradeRequest!;
+                    return (
+                      <div
+                        key={m.id}
+                        className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-white/80"
+                      >
+                        <div className="space-y-0.5 text-sm">
+                          <div className="font-semibold text-slate-900">
+                            {m.businessName || m.fullName}{' '}
+                            <span className="font-mono text-xs font-normal text-teal-700">
+                              @{m.username}
+                            </span>
+                          </div>
+                          <div className="text-xs text-slate-600">
+                            Talep edilen paket:{' '}
+                            <strong className="text-slate-900">
+                              {PLAN_DEFINITIONS[req.requestedPlan].name}
+                            </strong>
+                            {req.note ? ` · Not: "${req.note}"` : ''} ·{' '}
+                            <span className="font-mono">{formatDateTime(req.requestedAt)}</span>
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => openPlanDialog(m, req.requestedPlan, 'trial', 7)}
+                            className="px-3 py-1.5 text-xs font-medium text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg"
+                          >
+                            7g Deneme Ver
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openPlanDialog(m, req.requestedPlan, 'active', 30)}
+                            className="px-3 py-1.5 text-xs font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg"
+                          >
+                            Onayla &amp; Yükselt
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <div>
+                  <h2 className="font-display text-base font-semibold text-slate-900 flex items-center gap-2">
+                    <Crown className="w-4 h-4 text-teal-700" />
+                    <span>Müşteriye Özel Paket ve Deneme Sürümü Yönetimi</span>
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    İstediğiniz üyeye özel Standart, Pro veya Premium paketi tanımlayın, ücretsiz deneme süresi ekleyin veya mevcut süreyi uzatın.
+                  </p>
+                </div>
+                <span className="text-xs font-mono text-slate-500">
+                  {planMembers.length} işletme listeleniyor
+                </span>
+              </div>
+
+              {planMembers.length === 0 ? (
+                <div className="p-8 text-center text-sm text-slate-500">
+                  Seçili filtreye uygun işletme bulunamadı.
+                </div>
+              ) : (
+                <div className="w-full overflow-x-auto overscroll-x-contain">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500">
+                        <th className="py-3 px-4">İşletme &amp; Yetkili</th>
+                        <th className="py-3 px-4">Mevcut Paket</th>
+                        <th className="py-3 px-4">Durum</th>
+                        <th className="py-3 px-4">Kalan Süre / Bitiş</th>
+                        <th className="py-3 px-4">Kullanım</th>
+                        <th className="py-3 px-4 text-right">Hızlı İşlem</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-sm">
+                      {planMembers.map((m) => {
+                        const eff = resolveEffectiveSubscription(
+                          m.subscription,
+                          m.createdAt
+                        );
+                        const endIso = eff.trialEndsAt || eff.periodEndsAt;
+                        return (
+                          <tr key={m.id} className="hover:bg-slate-50">
+                            <td className="py-3 px-4">
+                              <div className="font-semibold text-slate-900">
+                                {m.businessName || m.fullName}
+                              </div>
+                              <div className="text-xs text-slate-500 mt-0.5">
+                                {m.fullName} ·{' '}
+                                <span className="font-mono text-teal-700">
+                                  @{m.username}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="py-3 px-4 whitespace-nowrap">
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded border ${
+                                  eff.plan === 'premium'
+                                    ? 'bg-slate-900 text-amber-300 border-slate-800'
+                                    : eff.plan === 'pro'
+                                      ? 'bg-teal-50 text-teal-800 border-teal-200'
+                                      : 'bg-slate-100 text-slate-700 border-slate-200'
+                                }`}
+                              >
+                                {eff.plan === 'premium' && <Crown className="w-3 h-3" />}
+                                {eff.planName}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 whitespace-nowrap">
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium rounded border ${
+                                  eff.isExpired
+                                    ? 'bg-red-50 text-red-700 border-red-200'
+                                    : eff.effectiveStatus === 'trial'
+                                      ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                      : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                }`}
+                              >
+                                <Clock className="w-3 h-3" />
+                                {eff.isExpired
+                                  ? 'Süresi Doldu'
+                                  : eff.effectiveStatus === 'trial'
+                                    ? 'Deneme'
+                                    : 'Aktif'}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 whitespace-nowrap">
+                              <div className="font-mono text-xs font-medium text-slate-800">
+                                {eff.isExpired
+                                  ? 'Sona erdi'
+                                  : eff.remainingDays === null
+                                    ? 'Süresiz Aktif'
+                                    : `${eff.remainingDays} gün kaldı`}
+                              </div>
+                              {endIso && (
+                                <div className="text-[11px] font-mono text-slate-500">
+                                  {formatShortDate(endIso)}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-3 px-4 font-mono text-xs text-slate-600 whitespace-nowrap">
+                              {m.usage.productCount} ür. · {m.usage.monthlyOrderCount ?? m.usage.orderCount} sip./ay · {m.usage.customerCount} müş.
+                            </td>
+                            <td className="py-3 px-4 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => openPlanDialog(m, 'pro', 'trial', 7)}
+                                  className="px-2.5 py-1.5 text-[11px] font-medium text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-md"
+                                >
+                                  +7g Pro Deneme
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openPlanDialog(m)}
+                                  className="px-3 py-1.5 text-xs font-medium text-white bg-slate-900 hover:bg-slate-800 rounded-md"
+                                >
+                                  Düzenle
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 </div>
               )}
             </section>
@@ -1302,6 +1762,237 @@ export function PlatformAdminView({ onLogoutSuccess }: PlatformAdminViewProps) {
                 className="px-4 py-2 text-xs sm:text-sm font-medium text-white bg-red-700 hover:bg-red-800 disabled:opacity-50 rounded-lg"
               >
                 {cancelling ? 'Sonlandırılıyor...' : 'Üyeliğe Son Ver'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Custom Plan & Trial Management Modal */}
+      {memberToManagePlan && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl shadow-xl max-w-lg w-full p-5 sm:p-6 space-y-5 max-h-[92vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-lg bg-teal-50 border border-teal-200 flex items-center justify-center text-teal-700 shrink-0">
+                  <Crown className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-display text-base font-bold text-slate-900">
+                    Paket ve Deneme Sürümü Ayarları
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {memberToManagePlan.businessName || memberToManagePlan.fullName} (@
+                    {memberToManagePlan.username})
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMemberToManagePlan(null)}
+                disabled={savingPlan}
+                className="text-slate-400 hover:text-slate-600 p-1"
+                aria-label="Kapat"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-4">
+              {/* Plan Selection */}
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Tanımlanacak Paket
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {PLAN_ORDER.map((planId) => {
+                    const def = PLAN_DEFINITIONS[planId];
+                    const selected = editPlan === planId;
+                    return (
+                      <button
+                        key={planId}
+                        type="button"
+                        onClick={() => setEditPlan(planId)}
+                        className={`p-3 rounded-xl border text-left transition-colors ${
+                          selected
+                            ? planId === 'premium'
+                              ? 'bg-slate-900 text-white border-slate-900'
+                              : 'bg-teal-50 text-teal-950 border-teal-600 ring-1 ring-teal-600'
+                            : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+                        }`}
+                      >
+                        <div className="text-xs font-bold">{def.name}</div>
+                        <div
+                          className={`text-[10px] mt-0.5 ${
+                            selected && planId === 'premium'
+                              ? 'text-slate-300'
+                              : 'text-slate-500'
+                          }`}
+                        >
+                          {def.maxProducts === null
+                            ? 'Sınırsız özellik'
+                            : `${def.maxProducts} ürün`}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Status Mode */}
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Abonelik Durumu
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { id: 'trial', label: 'Deneme Sürümü' },
+                      { id: 'active', label: 'Aktif Paket' },
+                      { id: 'expired', label: 'Süresi Doldu' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setEditStatus(opt.id);
+                        if (opt.id === 'trial') {
+                          setEditDurationMode('days');
+                          if (!editDays || editDays === '30') setEditDays('7');
+                        }
+                      }}
+                      className={`px-3 py-2 text-xs font-medium rounded-lg border transition-colors ${
+                        editStatus === opt.id
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Duration Control */}
+              {editStatus !== 'expired' && (
+                <div className="space-y-2.5 bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-semibold text-slate-700">
+                      {editStatus === 'trial' ? 'Deneme Süresi (Gün)' : 'Paket Süresi'}
+                    </label>
+                    {editStatus === 'active' && (
+                      <div className="inline-flex bg-white border border-slate-200 rounded-md p-0.5 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => setEditDurationMode('days')}
+                          className={`px-2 py-0.5 rounded ${
+                            editDurationMode === 'days'
+                              ? 'bg-slate-900 text-white'
+                              : 'text-slate-600'
+                          }`}
+                        >
+                          Süreli
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditDurationMode('unlimited')}
+                          className={`px-2 py-0.5 rounded ${
+                            editDurationMode === 'unlimited'
+                              ? 'bg-slate-900 text-white'
+                              : 'text-slate-600'
+                          }`}
+                        >
+                          Süresiz
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {(editStatus === 'trial' || editDurationMode === 'days') && (
+                    <>
+                      <div className="flex flex-wrap gap-1.5">
+                        {[7, 14, 30, 90, 365].map((d) => (
+                          <button
+                            key={d}
+                            type="button"
+                            onClick={() => setEditDays(String(d))}
+                            className={`px-2.5 py-1 text-xs font-mono rounded border transition-colors ${
+                              editDays === String(d)
+                                ? 'bg-teal-700 text-white border-teal-700'
+                                : 'bg-white text-slate-700 border-slate-200 hover:border-slate-300'
+                            }`}
+                          >
+                            +{d} gün
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        type="number"
+                        min={1}
+                        max={3650}
+                        value={editDays}
+                        onChange={(e) => setEditDays(e.target.value)}
+                        className="w-full px-3 py-2 text-sm font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                      />
+                      <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={editExtendFromCurrent}
+                          onChange={(e) => setEditExtendFromCurrent(e.target.checked)}
+                          className="rounded border-slate-300 text-teal-700"
+                        />
+                        <span>Mevcut kalan sürenin üzerine ekle</span>
+                      </label>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {/* Admin Note */}
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Müşteriye Görünecek Paket Notu (İsteğe bağlı)
+                </label>
+                <input
+                  type="text"
+                  value={editAdminNote}
+                  onChange={(e) => setEditAdminNote(e.target.value)}
+                  maxLength={300}
+                  placeholder="Örn: Havale onaylandı · Özel 14 gün Pro deneme tanımlandı"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                />
+              </div>
+
+              {memberToManagePlan.subscription?.pendingUpgradeRequest && (
+                <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer bg-sky-50 border border-sky-200 rounded-lg px-3 py-2">
+                  <input
+                    type="checkbox"
+                    checked={clearPendingReq}
+                    onChange={(e) => setClearPendingReq(e.target.checked)}
+                    className="rounded border-slate-300 text-teal-700"
+                  />
+                  <span>Bekleyen paket yükseltme talebini tamamlandı olarak kapat</span>
+                </label>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setMemberToManagePlan(null)}
+                disabled={savingPlan}
+                className="px-4 py-2 text-xs sm:text-sm font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg"
+              >
+                Vazgeç
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSaveSubscription()}
+                disabled={savingPlan}
+                className="px-4 py-2 text-xs sm:text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 disabled:opacity-50 rounded-lg"
+              >
+                {savingPlan ? 'Kaydediliyor...' : 'Paketi Kaydet'}
               </button>
             </div>
           </div>

@@ -30,15 +30,18 @@ import {
   getPlatformAdminData,
   getTenantChannelStatus,
   getTenantStore,
+  getTenantUsageSummary,
   importPlatformBackup,
   importTenantMessagesBatch,
   markTenantThreadRead,
   recordTenantMessage,
   registerCustomerMember,
   replyTenantMessage,
+  submitMemberUpgradeRequest,
   syncInstagramConversations,
   terminateCustomerMember,
   unfreezeCustomerMember,
+  updateMemberSubscription,
   updateTenantChannelConfig,
   updateTenantCustomer,
   updateTenantOrderPaymentStatus,
@@ -48,6 +51,11 @@ import {
   updateTenantReturnStatus,
   updateTenantThreadStatus,
 } from './store.ts';
+import {
+  PLAN_DEFINITIONS,
+  hasPlanFeature,
+  resolveEffectiveSubscription,
+} from '../shared/plans.ts';
 import type {
   ConversationStatus,
   Customer,
@@ -61,6 +69,8 @@ import type {
   ProductCostBreakdown,
   ReturnRequest,
   ReturnStatus,
+  SubscriptionPlanId,
+  SubscriptionStatus,
 } from '../src/types/butikos.ts';
 
 export interface ApiRequest {
@@ -204,6 +214,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
         phone: member.phone,
         city: member.city,
         instagramHandle: member.instagramHandle,
+        subscription: member.subscription,
         setupRequired: cfg.canSetupFirstRun,
         envMissing: cfg.envMissing,
       },
@@ -304,6 +315,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
         phone: result.member.phone,
         city: result.member.city,
         instagramHandle: result.member.instagramHandle,
+        subscription: result.member.subscription,
       },
     };
   }
@@ -384,6 +396,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
         phone: memberRes.member.phone,
         city: memberRes.member.city,
         instagramHandle: memberRes.member.instagramHandle,
+        subscription: memberRes.member.subscription,
       },
     };
   }
@@ -431,15 +444,90 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
     }
 
     const tenantId = activeMember.id;
+    const effSub = resolveEffectiveSubscription(activeMember.subscription);
+    const planDef = PLAN_DEFINITIONS[effSub.plan];
+
+    // Subscription status & upgrade request routes remain accessible even when expired
+    if (pathname === '/api/workspace/subscription' && method === 'GET') {
+      const usage = await getTenantUsageSummary(tenantId);
+      return {
+        status: 200,
+        body: {
+          subscription: activeMember.subscription,
+          effective: effSub,
+          usage,
+        },
+      };
+    }
+
+    if (pathname === '/api/workspace/subscription/request' && method === 'POST') {
+      const body = (req.body ?? {}) as { requestedPlan?: string; note?: string };
+      const reqPlan: SubscriptionPlanId | null =
+        body.requestedPlan === 'standart' ||
+        body.requestedPlan === 'pro' ||
+        body.requestedPlan === 'premium'
+          ? body.requestedPlan
+          : null;
+      if (!reqPlan) {
+        return { status: 400, body: { error: 'Geçersiz paket seçimi.' } };
+      }
+      const res = await submitMemberUpgradeRequest(tenantId, reqPlan, body.note);
+      if (!res.ok) {
+        return { status: res.status, body: { error: res.error } };
+      }
+      const usage = await getTenantUsageSummary(tenantId);
+      return {
+        status: 200,
+        body: {
+          subscription: res.subscription,
+          effective: resolveEffectiveSubscription(res.subscription),
+          usage,
+        },
+      };
+    }
 
     if (pathname === '/api/workspace/store' && method === 'GET') {
       return { status: 200, body: await getTenantStore(tenantId) };
+    }
+
+    if (pathname === '/api/workspace/messages/webhook-info' && method === 'GET') {
+      return {
+        status: 200,
+        body: {
+          tenantId,
+          webhookToken: generateTenantWebhookToken(tenantId),
+          webhookPath: `/api/webhooks/messages/${encodeURIComponent(tenantId)}`,
+          channelStatus: await getTenantChannelStatus(tenantId),
+        },
+      };
+    }
+
+    // Block all write/sync actions if trial or active subscription period expired
+    if (effSub.isExpired && method !== 'GET') {
+      return {
+        status: 402,
+        body: {
+          error:
+            'Deneme veya paket süreniz sona erdi. Kayıtlarınız güvende; yeni işlem yapmak için Üyelik ve Paket ekranından paketinizi yenileyin veya yükseltin.',
+        },
+      };
     }
 
     if (pathname === '/api/workspace/products' && method === 'POST') {
       const payload = req.body as Omit<Product, 'id' | 'createdAt'>;
       if (!payload || !payload.name || typeof payload.salePrice !== 'number') {
         return { status: 400, body: { error: 'Geçersiz ürün verisi.' } };
+      }
+      if (planDef.maxProducts !== null) {
+        const usage = await getTenantUsageSummary(tenantId);
+        if (usage.productCount >= planDef.maxProducts) {
+          return {
+            status: 403,
+            body: {
+              error: `${planDef.name} paketinizde en fazla ${planDef.maxProducts} ürün ekleyebilirsiniz. Daha fazla ürün için paketinizi yükseltin.`,
+            },
+          };
+        }
       }
       return { status: 201, body: await addTenantProduct(tenantId, payload) };
     }
@@ -512,6 +600,17 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       if (!body || !body.customerName || !body.customerPhone || !Array.isArray(body.items)) {
         return { status: 400, body: { error: 'Geçersiz sipariş verisi.' } };
       }
+      if (planDef.maxMonthlyOrders !== null) {
+        const usage = await getTenantUsageSummary(tenantId);
+        if (usage.monthlyOrderCount >= planDef.maxMonthlyOrders) {
+          return {
+            status: 403,
+            body: {
+              error: `${planDef.name} paketinizde aylık en fazla ${planDef.maxMonthlyOrders} sipariş oluşturabilirsiniz. Devam etmek için paketinizi yükseltin.`,
+            },
+          };
+        }
+      }
       return { status: 201, body: await createTenantOrder(tenantId, body) };
     }
 
@@ -546,6 +645,15 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
     }
 
     if (pathname === '/api/workspace/returns' && method === 'POST') {
+      if (!hasPlanFeature(effSub.plan, 'returns')) {
+        return {
+          status: 403,
+          body: {
+            error:
+              'İade yönetimi özelliği Pro ve Premium paketlerde kullanılabilir. Lütfen Üyelik ve Paket ekranından paketinizi yükseltin.',
+          },
+        };
+      }
       const body = req.body as Omit<ReturnRequest, 'id' | 'returnNo' | 'createdAt'>;
       if (!body || !body.orderId || !body.productId) {
         return { status: 400, body: { error: 'Geçersiz iade talebi verisi.' } };
@@ -557,6 +665,15 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       /^\/api\/workspace\/returns\/([^/]+)\/status$/
     );
     if (returnStatusMatch && method === 'PATCH') {
+      if (!hasPlanFeature(effSub.plan, 'returns')) {
+        return {
+          status: 403,
+          body: {
+            error:
+              'İade yönetimi özelliği Pro ve Premium paketlerde kullanılabilir.',
+          },
+        };
+      }
       const returnId = decodeURIComponent(returnStatusMatch[1]);
       const body = (req.body ?? {}) as {
         status?: ReturnStatus;
@@ -581,6 +698,17 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       if (!body || !body.name || !body.phone) {
         return { status: 400, body: { error: 'Müşteri adı ve telefonu zorunludur.' } };
       }
+      if (planDef.maxCustomers !== null) {
+        const usage = await getTenantUsageSummary(tenantId);
+        if (usage.customerCount >= planDef.maxCustomers) {
+          return {
+            status: 403,
+            body: {
+              error: `${planDef.name} paketinizde en fazla ${planDef.maxCustomers} müşteri kaydedebilirsiniz. Daha fazlası için paketinizi yükseltin.`,
+            },
+          };
+        }
+      }
       return { status: 201, body: await addTenantCustomer(tenantId, body) };
     }
 
@@ -594,19 +722,16 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       return { status: 200, body: await updateTenantCustomer(tenantId, body) };
     }
 
-    if (pathname === '/api/workspace/messages/webhook-info' && method === 'GET') {
-      return {
-        status: 200,
-        body: {
-          tenantId,
-          webhookToken: generateTenantWebhookToken(tenantId),
-          webhookPath: `/api/webhooks/messages/${encodeURIComponent(tenantId)}`,
-          channelStatus: await getTenantChannelStatus(tenantId),
-        },
-      };
-    }
-
     if (pathname === '/api/workspace/messages/channel-config' && method === 'POST') {
+      if (!hasPlanFeature(effSub.plan, 'messagesApi')) {
+        return {
+          status: 403,
+          body: {
+            error:
+              'Meta Cloud API ve Instagram Graph API bağlantısı Premium pakete özeldir.',
+          },
+        };
+      }
       const body = (req.body ?? {}) as {
         whatsappPhoneNumberId?: string;
         whatsappAccessToken?: string;
@@ -620,6 +745,15 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
     }
 
     if (pathname === '/api/workspace/messages/sync-instagram' && method === 'POST') {
+      if (!hasPlanFeature(effSub.plan, 'messagesApi')) {
+        return {
+          status: 403,
+          body: {
+            error:
+              'Instagram DM otomatik çekme özelliği Premium pakete özeldir.',
+          },
+        };
+      }
       const syncRes = await syncInstagramConversations(tenantId);
       if (!syncRes.ok) {
         return { status: syncRes.status, body: { error: syncRes.error } };
@@ -634,6 +768,15 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
     }
 
     if (pathname === '/api/workspace/messages/import' && method === 'POST') {
+      if (!hasPlanFeature(effSub.plan, 'messagesImport')) {
+        return {
+          status: 403,
+          body: {
+            error:
+              'Toplu WhatsApp / Instagram sohbet aktarımı Premium pakete özeldir.',
+          },
+        };
+      }
       const body = (req.body ?? {}) as {
         channel?: string;
         senderName?: string;
@@ -676,6 +819,15 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
     }
 
     if (pathname === '/api/workspace/messages' && method === 'POST') {
+      if (!hasPlanFeature(effSub.plan, 'messages')) {
+        return {
+          status: 403,
+          body: {
+            error:
+              'WhatsApp ve Instagram mesaj yönetimi Pro ve Premium paketlerde kullanılabilir.',
+          },
+        };
+      }
       const body = (req.body ?? {}) as {
         channel?: string;
         senderName?: string;
@@ -715,6 +867,15 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
       /^\/api\/workspace\/messages\/([^/]+)\/reply$/
     );
     if (msgReplyMatch && method === 'POST') {
+      if (!hasPlanFeature(effSub.plan, 'messages')) {
+        return {
+          status: 403,
+          body: {
+            error:
+              'Mesaj yanıtlama özelliği Pro ve Premium paketlerde kullanılabilir.',
+          },
+        };
+      }
       const threadId = decodeURIComponent(msgReplyMatch[1]);
       const body = (req.body ?? {}) as { text?: string };
       if (!body.text?.trim()) {
@@ -926,6 +1087,53 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
         status: 200,
         body: { importedMembers: res.importedMembers, data: res.data },
       };
+    }
+
+    const subscriptionMatch = pathname.match(
+      /^\/api\/admin\/members\/([^/]+)\/subscription$/
+    );
+    if (subscriptionMatch && method === 'PATCH') {
+      const memberId = decodeURIComponent(subscriptionMatch[1]);
+      const body = (req.body ?? {}) as {
+        plan?: string;
+        status?: string;
+        durationDays?: number | null;
+        extendFromCurrent?: boolean;
+        adminNote?: string;
+        clearPendingRequest?: boolean;
+      };
+      const plan: SubscriptionPlanId | null =
+        body.plan === 'standart' || body.plan === 'pro' || body.plan === 'premium'
+          ? body.plan
+          : null;
+      const status: SubscriptionStatus | null =
+        body.status === 'trial' || body.status === 'active' || body.status === 'expired'
+          ? body.status
+          : null;
+      if (!plan || !status) {
+        return {
+          status: 400,
+          body: { error: 'Geçerli bir paket ve abonelik durumu seçin.' },
+        };
+      }
+      const durationDays =
+        body.durationDays === null
+          ? null
+          : typeof body.durationDays === 'number' && Number.isFinite(body.durationDays)
+            ? body.durationDays
+            : undefined;
+      const res = await updateMemberSubscription(memberId, {
+        plan,
+        status,
+        durationDays,
+        extendFromCurrent: Boolean(body.extendFromCurrent),
+        adminNote: typeof body.adminNote === 'string' ? body.adminNote : undefined,
+        clearPendingRequest: Boolean(body.clearPendingRequest),
+      });
+      if (!res.ok) {
+        return { status: res.status, body: { error: res.error } };
+      }
+      return { status: 200, body: res.data };
     }
 
     const freezeMatch = pathname.match(

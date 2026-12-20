@@ -16,6 +16,8 @@ import {
   ShoppingBag,
   X,
 } from 'lucide-react';
+import { hasPlanFeature, resolveEffectiveSubscription } from '../../shared/plans';
+import { useAuth } from '../context/AuthContext';
 import { useStore, WebhookConnectionInfo } from '../context/StoreContext';
 import {
   ConversationStatus,
@@ -178,6 +180,9 @@ export function MessagesView({
   const [importFeedback, setImportFeedback] = useState<string | null>(null);
 
   // Channel API & Webhook modal
+  const { subscription } = useAuth();
+  const effSub = resolveEffectiveSubscription(subscription);
+  const canUseMessagesApi = hasPlanFeature(effSub.plan, 'messagesApi');
   const [connectModalOpen, setConnectModalOpen] = useState(false);
   const [connectTab, setConnectTab] = useState<'api' | 'webhook'>('api');
   const [webhookInfo, setWebhookInfo] = useState<WebhookConnectionInfo | null>(null);
@@ -529,6 +534,12 @@ export function MessagesView({
           </button>
         </div>
       </div>
+
+      {!canUseMessagesApi && (
+        <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-xs sm:text-sm text-amber-900">
+          <strong>{effSub.planName} Paket:</strong> Müşteri mesajlarını tek kutuda yönetebilir ve tek tıkla WhatsApp/Instagram üzerinden yanıtlayabilirsiniz. Toplu sohbet aktarımı (.txt), otomatik Instagram DM çekme ve Meta Cloud API entegrasyonu <strong>Premium</strong> pakette açıktır.
+        </div>
+      )}
 
       {importFeedback && (
         <div className="flex items-center justify-between gap-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl px-4 py-3 text-sm">
