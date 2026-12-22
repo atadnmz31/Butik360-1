@@ -873,8 +873,8 @@ export function PlatformAdminView({ onLogoutSuccess }: PlatformAdminViewProps) {
                     { id: 'trial', label: `Deneme (${platformStats.trialCount})` },
                     { id: 'expired', label: `Süresi Doldu (${platformStats.expiredCount})` },
                     { id: 'standart', label: 'Standart' },
-                    { id: 'pro', label: 'Pro' },
-                    { id: 'premium', label: 'Premium' },
+                    { id: 'pro', label: 'Gold' },
+                    { id: 'premium', label: 'Platinium' },
                   ] as const
                 ).map((pf) => (
                   <button
@@ -1308,7 +1308,7 @@ export function PlatformAdminView({ onLogoutSuccess }: PlatformAdminViewProps) {
                     <span>Müşteriye Özel Paket ve Deneme Sürümü Yönetimi</span>
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    İstediğiniz üyeye özel Standart, Pro veya Premium paketi tanımlayın, ücretsiz deneme süresi ekleyin veya mevcut süreyi uzatın.
+                    İstediğiniz üyeye özel Standart (299 TL), Gold (499 TL) veya Platinium (799 TL) paketi tanımlayın, ücretsiz deneme süresi ekleyin veya mevcut süreyi uzatın.
                   </p>
                 </div>
                 <span className="text-xs font-mono text-slate-500">
@@ -1409,7 +1409,7 @@ export function PlatformAdminView({ onLogoutSuccess }: PlatformAdminViewProps) {
                                   onClick={() => openPlanDialog(m, 'pro', 'trial', 7)}
                                   className="px-2.5 py-1.5 text-[11px] font-medium text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-md"
                                 >
-                                  +7g Pro Deneme
+                                  +7g Gold Deneme
                                 </button>
                                 <button
                                   type="button"
@@ -1823,6 +1823,15 @@ export function PlatformAdminView({ onLogoutSuccess }: PlatformAdminViewProps) {
                       >
                         <div className="text-xs font-bold">{def.name}</div>
                         <div
+                          className={`text-[10px] font-mono font-semibold mt-0.5 ${
+                            selected && planId === 'premium'
+                              ? 'text-teal-300'
+                              : 'text-teal-700'
+                          }`}
+                        >
+                          {def.monthlyPriceLabel}
+                        </div>
+                        <div
                           className={`text-[10px] mt-0.5 ${
                             selected && planId === 'premium'
                               ? 'text-slate-300'
@@ -1959,7 +1968,7 @@ export function PlatformAdminView({ onLogoutSuccess }: PlatformAdminViewProps) {
                   value={editAdminNote}
                   onChange={(e) => setEditAdminNote(e.target.value)}
                   maxLength={300}
-                  placeholder="Örn: Havale onaylandı · Özel 14 gün Pro deneme tanımlandı"
+                  placeholder="Örn: Havale onaylandı · Özel 14 gün Gold deneme tanımlandı"
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-600/20"
                 />
               </div>

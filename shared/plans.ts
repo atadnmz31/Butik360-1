@@ -16,7 +16,9 @@ export interface PlanDefinition {
   id: SubscriptionPlanId;
   name: string;
   tagline: string;
+  monthlyPriceTL: number;
   monthlyPriceLabel: string;
+  tierLabel: string;
   maxProducts: number | null;
   maxMonthlyOrders: number | null;
   maxCustomers: number | null;
@@ -34,7 +36,9 @@ export const PLAN_DEFINITIONS: Record<SubscriptionPlanId, PlanDefinition> = {
     id: 'standart',
     name: 'Standart',
     tagline: 'Yeni başlayan butikler için temel stok, sipariş ve müşteri takibi.',
-    monthlyPriceLabel: 'Başlangıç Paketi',
+    monthlyPriceTL: 299,
+    monthlyPriceLabel: '299 TL / ay',
+    tierLabel: 'Başlangıç Paketi',
     maxProducts: 50,
     maxMonthlyOrders: 150,
     maxCustomers: 200,
@@ -49,9 +53,11 @@ export const PLAN_DEFINITIONS: Record<SubscriptionPlanId, PlanDefinition> = {
   },
   pro: {
     id: 'pro',
-    name: 'Pro',
-    tagline: 'Büyüyen işletmeler için mesaj kutusu, iade yönetimi ve yüksek limitler.',
-    monthlyPriceLabel: 'Büyüme Paketi',
+    name: 'Gold',
+    tagline: 'Büyüyen işletmeler için WhatsApp/Instagram yönlendirme, bildirim takibi ve iade yönetimi.',
+    monthlyPriceTL: 499,
+    monthlyPriceLabel: '499 TL / ay',
+    tierLabel: 'Büyüme Paketi',
     maxProducts: 300,
     maxMonthlyOrders: 1500,
     maxCustomers: 2500,
@@ -68,15 +74,17 @@ export const PLAN_DEFINITIONS: Record<SubscriptionPlanId, PlanDefinition> = {
     highlights: [
       'Standart paketteki tüm özellikler',
       '300 ürün, aylık 1.500 sipariş, 2.500 müşteri',
-      'WhatsApp ve Instagram mesaj kutusu ve hızlı yanıt köprüsü',
+      'WhatsApp & Instagram mesaj bildirimi ve tek tıkla uygulama yönlendirme',
       'İade talebi ve stoka geri alma yönetimi',
     ],
   },
   premium: {
     id: 'premium',
-    name: 'Premium',
-    tagline: 'Tüm modüller, kâr analizi ve otomatik Meta API entegrasyonu sınırsız.',
-    monthlyPriceLabel: 'Tam Kapsamlı Paket',
+    name: 'Platinium',
+    tagline: 'Tüm modüller, kâr analizi ve sınırsız işletme kullanımı.',
+    monthlyPriceTL: 799,
+    monthlyPriceLabel: '799 TL / ay',
+    tierLabel: 'Tam Kapsamlı Paket',
     maxProducts: null,
     maxMonthlyOrders: null,
     maxCustomers: null,
@@ -100,8 +108,8 @@ export const PLAN_DEFINITIONS: Record<SubscriptionPlanId, PlanDefinition> = {
     highlights: [
       'Sınırsız ürün, aylık sipariş ve müşteri kaydı',
       'Detaylı maliyet, komisyon, reklam ve net kâr / zarar analizi',
-      'WhatsApp .txt / sohbet metni toplu içeri aktarma',
-      'Meta Cloud API & Instagram Graph API iki yönlü mesajlaşma ve DM çekme',
+      'Öncelikli WhatsApp & Instagram yönlendirme ve tüm mesaj bildirim araçları',
+      'Tüm gelecek özelliklere ve raporlara tam erişim',
     ],
   },
 };

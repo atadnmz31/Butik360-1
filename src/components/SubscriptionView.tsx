@@ -338,7 +338,7 @@ export function SubscriptionView() {
             Üyelik Paketleri ve Özellikler
           </h3>
           <p className="text-sm text-slate-500 mt-0.5">
-            Tüm yeni üyeler Standart paketi 7 gün ücretsiz dener. İşletmeniz büyüdükçe tek tıkla Pro veya Premium pakete geçiş talep edebilirsiniz.
+            Tüm yeni üyeler Standart paketi 7 gün ücretsiz dener. İşletmeniz büyüdükçe tek tıkla Gold (499 TL) veya Platinium (799 TL) pakete geçiş talep edebilirsiniz.
           </p>
         </div>
 
@@ -369,7 +369,7 @@ export function SubscriptionView() {
                           isPremium ? 'text-teal-400' : 'text-slate-500'
                         }`}
                       >
-                        {def.monthlyPriceLabel}
+                        {def.tierLabel}
                       </div>
                       <h4 className="font-display text-xl font-bold mt-0.5 flex items-center gap-2">
                         {isPremium && <Crown className="w-4 h-4 text-amber-300" />}
@@ -387,6 +387,24 @@ export function SubscriptionView() {
                         Mevcut
                       </span>
                     )}
+                  </div>
+
+                  {/* Monthly Price */}
+                  <div className="flex items-baseline gap-1.5 pt-1">
+                    <span
+                      className={`font-display text-3xl font-bold font-mono tabular-nums tracking-tight ${
+                        isPremium ? 'text-white' : 'text-slate-900'
+                      }`}
+                    >
+                      {def.monthlyPriceTL} TL
+                    </span>
+                    <span
+                      className={`text-xs font-medium ${
+                        isPremium ? 'text-slate-400' : 'text-slate-500'
+                      }`}
+                    >
+                      / ay
+                    </span>
                   </div>
 
                   <p
@@ -504,7 +522,10 @@ export function SubscriptionView() {
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 className="font-display text-lg font-bold text-slate-900">
-                  {PLAN_DEFINITIONS[requestPlan].name} Paket Talebi
+                  {PLAN_DEFINITIONS[requestPlan].name} Paket Talebi{' '}
+                  <span className="font-mono text-teal-700 text-base">
+                    ({PLAN_DEFINITIONS[requestPlan].monthlyPriceLabel})
+                  </span>
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
                   Talebiniz Butik360 yöneticisine iletilir ve onay sonrası paketiniz tanımlanır.

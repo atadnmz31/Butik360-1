@@ -88,7 +88,7 @@ export const ROUTES: Record<NavSection, RouteMeta & { section: NavSection }> = {
     path: '/panel/uyelik',
     title: 'Üyelik ve Paketler | Butik360',
     description:
-      'Standart, Pro ve Premium paket özelliklerini karşılaştırın, deneme sürenizi ve limit kullanımınızı takip edin.',
+      'Standart (299 TL), Gold (499 TL) ve Platinium (799 TL) paket özelliklerini karşılaştırın, deneme sürenizi ve limit kullanımınızı takip edin.',
   },
 };
 

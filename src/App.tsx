@@ -216,10 +216,10 @@ function BoutiqueWorkspace({
           }
           description={
             activeSection === 'messages'
-              ? 'Müşteri mesajlarını tek gelen kutusunda görmek, hızlı yanıt vermek ve doğrudan siparişe dönüştürmek için Pro veya Premium pakete geçiş yapabilirsiniz.'
+              ? 'WhatsApp ve Instagram bildirimlerini takip etmek ve müşterileri tek tıkla telefonunuzdaki açık hesaplara yönlendirmek için Gold (499 TL) veya Platinium (799 TL) pakete geçiş yapabilirsiniz.'
               : activeSection === 'returns'
-                ? 'İade taleplerini takip etmek, iade nedenlerini raporlamak ve ürünleri otomatik stoka geri almak için Pro veya Premium paket gereklidir.'
-                : 'Alış maliyeti, kargo, paketleme, komisyon ve reklam giderleriyle ürün bazlı net kâr marjınızı görmek için Premium pakete geçebilirsiniz.'
+                ? 'İade taleplerini takip etmek, iade nedenlerini raporlamak ve ürünleri otomatik stoka geri almak için Gold (499 TL) veya Platinium (799 TL) paket gereklidir.'
+                : 'Alış maliyeti, kargo, paketleme, komisyon ve reklam giderleriyle ürün bazlı net kâr marjınızı görmek için Platinium (799 TL) pakete geçebilirsiniz.'
           }
           requiredPlan={getRequiredPlanForSection(activeSection)}
           currentPlan={effSub.plan}

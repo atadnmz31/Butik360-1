@@ -650,7 +650,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
           status: 403,
           body: {
             error:
-              'İade yönetimi özelliği Pro ve Premium paketlerde kullanılabilir. Lütfen Üyelik ve Paket ekranından paketinizi yükseltin.',
+              'İade yönetimi özelliği Gold ve Platinium paketlerde kullanılabilir. Lütfen Üyelik ve Paket ekranından paketinizi yükseltin.',
           },
         };
       }
@@ -670,7 +670,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
           status: 403,
           body: {
             error:
-              'İade yönetimi özelliği Pro ve Premium paketlerde kullanılabilir.',
+              'İade yönetimi özelliği Gold ve Platinium paketlerde kullanılabilir.',
           },
         };
       }
@@ -728,7 +728,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
           status: 403,
           body: {
             error:
-              'Meta Cloud API ve Instagram Graph API bağlantısı Premium pakete özeldir.',
+              'Meta Cloud API ve Instagram Graph API bağlantısı Platinium pakete özeldir.',
           },
         };
       }
@@ -750,7 +750,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
           status: 403,
           body: {
             error:
-              'Instagram DM otomatik çekme özelliği Premium pakete özeldir.',
+              'Instagram DM otomatik çekme özelliği Platinium pakete özeldir.',
           },
         };
       }
@@ -773,7 +773,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
           status: 403,
           body: {
             error:
-              'Toplu WhatsApp / Instagram sohbet aktarımı Premium pakete özeldir.',
+              'Toplu WhatsApp / Instagram sohbet aktarımı Platinium pakete özeldir.',
           },
         };
       }
@@ -824,7 +824,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
           status: 403,
           body: {
             error:
-              'WhatsApp ve Instagram mesaj yönetimi Pro ve Premium paketlerde kullanılabilir.',
+              'WhatsApp ve Instagram mesaj yönetimi Gold ve Platinium paketlerde kullanılabilir.',
           },
         };
       }
@@ -872,7 +872,7 @@ export async function handleApiRequest(req: ApiRequest): Promise<ApiResponse> {
           status: 403,
           body: {
             error:
-              'Mesaj yanıtlama özelliği Pro ve Premium paketlerde kullanılabilir.',
+              'Mesaj yanıtlama özelliği Gold ve Platinium paketlerde kullanılabilir.',
           },
         };
       }
